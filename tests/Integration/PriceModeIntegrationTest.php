@@ -96,6 +96,21 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertSame(10.0, (float) $childA->getFinalPrice());
     }
 
+    public function testPriceBlockUsesSelectedChildWhenTheProductCarriesItsOptions(): void
+    {
+        $fixture = $this->createFixture();
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        $parent->addCustomOption('simple_product', (string) $fixture['child_b_id']);
+
+        $block = Mage::app()->getLayout()->createBlock('configurablechildprice/catalog_product_price');
+        $block->setTemplate('catalog/product/price.phtml');
+        $block->setProduct($parent);
+        $html = $block->toHtml();
+
+        self::assertMatchesRegularExpression('/(?<!\d)20[.,]00/u', $html);
+        self::assertDoesNotMatchRegularExpression('/(?<!\d)10[.,]00/u', $html);
+    }
+
     public function testListingSwatchConfigUsesCheapestChildOldPrice(): void
     {
         $fixture = $this->createFixture();
@@ -234,6 +249,369 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $qtyBlock = Mage::app()->getLayout()->createBlock('cataloginventory/qtyincrements');
         self::assertStringContainsString('configurablechildprice-qty-increments', $qtyBlock->toHtml());
         Mage::unregister('current_product');
+    }
+
+    public function testParentPriceMirrorWritesFromChildPricesAndClearsSpecialPrice(): void
+    {
+        $fixture = $this->createFixture();
+        $mirror = new \MM_ConfigurableChildPrice_Model_ParentPriceMirror();
+        $parentId = (int) $fixture['parent_id'];
+        $childId = (int) $fixture['child_a_id'];
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([$parentId], ['price' => 999.0, 'special_price' => null], 0);
+
+        $changed = $mirror->syncParents([$parentId]);
+        self::assertContains($parentId, $changed);
+        $parentAdmin = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEqualsWithDelta(10.0, (float) $parentAdmin->getPrice(), 0.0001);
+        self::assertEmpty($parentAdmin->getData('special_price'));
+
+        $resource->updateAttributes([$childId], ['special_price' => 8.0], 1);
+        $changed = $mirror->syncParents([$parentId]);
+        self::assertContains($parentId, $changed);
+        $parentStore = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        self::assertEqualsWithDelta(10.0, (float) $parentStore->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $parentStore->getData('special_price'), 0.0001);
+        self::assertEmpty($parentStore->getData('special_from_date'));
+        self::assertEmpty($parentStore->getData('special_to_date'));
+
+        $resource->updateAttributes([$childId], ['special_price' => null], 1);
+        $mirror->syncParents([$parentId]);
+        $parentStore = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        self::assertEmpty($parentStore->getData('special_price'));
+    }
+
+    public function testParentPriceMirrorUsesCheapestAvailableChildAndZeroesParentWithoutEnabledChildren(): void
+    {
+        $fixture = $this->createFixture(['out_of_stock_child' => true]);
+        $mirror = new \MM_ConfigurableChildPrice_Model_ParentPriceMirror();
+        $parentId = (int) $fixture['parent_id'];
+
+        $mirror->syncParents([$parentId]);
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
+
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $childIds = [(int) $fixture['child_a_id'], (int) $fixture['child_b_id'], (int) $fixture['child_c_id']];
+        $resource->updateAttributes($childIds, ['status' => \Mage_Catalog_Model_Product_Status::STATUS_DISABLED], 1);
+        $changed = $mirror->syncParents([$parentId]);
+        self::assertContains($parentId, $changed);
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        self::assertEqualsWithDelta(0.0, (float) $parent->getPrice(), 0.0001);
+        self::assertEmpty($parent->getData('special_price'));
+    }
+
+    public function testParentPriceMirrorDoesNotChangeChildModePricing(): void
+    {
+        $fixture = $this->createFixture();
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
+        (new \MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents([(int) $fixture['parent_id']]);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $parent->getData('special_price'), 0.0001);
+        $quote = Mage::getModel('sales/quote')->setStoreId(1);
+        $item = $quote->addProduct($parent, new DataObject([
+            'qty' => 1,
+            'super_attribute' => [$fixture['attribute_id'] => $fixture['value_b']],
+        ]));
+        self::assertIsObject($item);
+        $quote->getShippingAddress()->setCountryId('US');
+        $quote->collectTotals();
+        self::assertEqualsWithDelta(20.0, (float) $item->getPrice(), 0.0001);
+    }
+
+    public function testParentPriceMirrorSkipsParentPriceMode(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([$parentId], [
+            'configurable_child_price_mode' => \MM_ConfigurableChildPrice_Helper_Data::MODE_PARENT,
+            'price' => 999.0,
+            'special_price' => null,
+        ], 0);
+
+        $changed = (new \MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents([
+            $parentId,
+            (int) $fixture['child_a_id'],
+        ]);
+        self::assertSame([], $changed);
+        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEqualsWithDelta(999.0, (float) $parent->getPrice(), 0.0001);
+        self::assertEmpty($parent->getData('special_price'));
+    }
+
+    public function testParentPriceMirrorWritesEachWebsiteFromItsOwnChildPrices(): void
+    {
+        Mage::getConfig()->setNode('default/catalog/price/scope', 1);
+        Mage::app()->getStore(1)->setConfig('catalog/price/scope', 1);
+        Mage::getSingleton('eav/config')->clear();
+        $fixture = $this->createFixture();
+        [$websiteId, $storeId] = $this->createSecondaryWebsiteStore();
+        $websiteIds = [1, $websiteId];
+        foreach ([$fixture['parent_id'], $fixture['child_a_id'], $fixture['child_b_id']] as $productId) {
+            $product = Mage::getModel('catalog/product')->setStoreId(0)->load($productId);
+            $product->setWebsiteIds($websiteIds)->save();
+        }
+
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 7.5], $storeId);
+        (new \MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents([(int) $fixture['parent_id']]);
+
+        $storeOne = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        self::assertEqualsWithDelta(10.0, (float) $storeOne->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $storeOne->getData('special_price'), 0.0001);
+        $storeTwo = Mage::getModel('catalog/product')->setStoreId($storeId)->load($fixture['parent_id']);
+        self::assertEqualsWithDelta(10.0, (float) $storeTwo->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(7.5, (float) $storeTwo->getData('special_price'), 0.0001);
+        $admin = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['parent_id']);
+        self::assertEqualsWithDelta(8.0, (float) $admin->getData('special_price'), 0.0001);
+    }
+
+    public function testSavingChildSpecialPriceRefreshesMirroredParentPrice(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $child = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['child_a_id']);
+        $child->setSpecialPrice(8.0)->setSpecialFromDate(null)->setSpecialToDate(null)->save();
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $parent->getData('special_price'), 0.0001);
+
+        $child = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['child_a_id']);
+        $child->setSpecialPrice(null)->setSpecialFromDate(null)->setSpecialToDate(null)->save();
+        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEmpty($parent->getData('special_price'));
+    }
+
+    public function testStockSaveRefreshesMirroredParentPrice(): void
+    {
+        $fixture = $this->createFixture(['out_of_stock_child' => true]);
+        $parentId = (int) $fixture['parent_id'];
+        $stockItem = Mage::getModel('cataloginventory/stock_item')->loadByProduct((int) $fixture['child_c_id']);
+        $stockItem->setIsInStock(true)->setQty(100)->save();
+        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEqualsWithDelta(5.0, (float) $parent->getPrice(), 0.0001);
+
+        $stockItem->setIsInStock(false)->setQty(0)->save();
+        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
+    }
+
+    public function testPriceReindexRefreshesMirroredParentPrice(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
+        $resource->updateAttributes([$parentId], ['price' => 999.0, 'special_price' => null], 1);
+        Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $parent->getData('special_price'), 0.0001);
+    }
+
+    public function testApiObserverUsesChildRegularPricesForVariantsInChildMode(): void
+    {
+        $fixture = $this->createFixture();
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        $dto = new \stdClass();
+        $dto->variants = [
+            ['id' => (int) $fixture['child_a_id'], 'price' => 12.0, 'finalPrice' => 8.0],
+            ['id' => (int) $fixture['child_b_id'], 'price' => 12.0, 'finalPrice' => 20.0],
+        ];
+        $observer = new \Maho\Event\Observer([
+            'event' => new \Maho\Event([
+                'product' => $parent,
+                'for_listing' => false,
+                'dto' => $dto,
+                'customer_group_id' => \Mage_Customer_Model_Group::NOT_LOGGED_IN_ID,
+            ]),
+        ]);
+
+        (new \MM_ConfigurableChildPrice_Model_Api_Observer())->applyChildVariantPrices($observer);
+
+        self::assertEqualsWithDelta(10.0, (float) $dto->variants[0]['price'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $dto->variants[1]['price'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $dto->variants[0]['finalPrice'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $dto->variants[1]['finalPrice'], 0.0001);
+    }
+
+    public function testApiObserverLeavesParentModeVariantPricesUntouched(): void
+    {
+        $fixture = $this->createFixture();
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['parent_id']], [
+            'configurable_child_price_mode' => \MM_ConfigurableChildPrice_Helper_Data::MODE_PARENT,
+        ], 0);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        $dto = new \stdClass();
+        $dto->variants = [
+            ['id' => (int) $fixture['child_a_id'], 'price' => 11.0, 'finalPrice' => 12.0],
+            ['id' => (int) $fixture['child_b_id'], 'price' => 22.0, 'finalPrice' => 23.0],
+        ];
+        $observer = new \Maho\Event\Observer([
+            'event' => new \Maho\Event([
+                'product' => $parent,
+                'for_listing' => false,
+                'dto' => $dto,
+                'customer_group_id' => \Mage_Customer_Model_Group::NOT_LOGGED_IN_ID,
+            ]),
+        ]);
+
+        (new \MM_ConfigurableChildPrice_Model_Api_Observer())->applyChildVariantPrices($observer);
+
+        self::assertEqualsWithDelta(11.0, (float) $dto->variants[0]['price'], 0.0001);
+        self::assertEqualsWithDelta(22.0, (float) $dto->variants[1]['price'], 0.0001);
+        self::assertEqualsWithDelta(12.0, (float) $dto->variants[0]['finalPrice'], 0.0001);
+        self::assertEqualsWithDelta(23.0, (float) $dto->variants[1]['finalPrice'], 0.0001);
+    }
+
+    public function testFeedManagerMapperRewriteCoversCoreGenerationAndPreview(): void
+    {
+        $feed = Mage::getModel('feedmanager/feed')
+            ->setPlatform('custom')
+            ->setStoreId(1)
+            ->setFileFormat('csv')
+            ->setCsvColumns(json_encode([['name' => 'id', 'source_type' => 'attribute', 'source_value' => 'sku']], JSON_THROW_ON_ERROR));
+
+        $mapper = Mage::getModel('feedmanager/mapper', $feed);
+        self::assertInstanceOf(\MM_ConfigurableChildPrice_Model_FeedManager_Mapper::class, $mapper);
+        self::assertSame(\Maho_FeedManager_Model_Generator::class, get_class(Mage::getModel('feedmanager/generator')));
+        self::assertSame(\Maho_FeedManager_Model_Generator_Batch::class, get_class(Mage::getModel('feedmanager/generator_batch')));
+        self::assertSame(['id'], \Maho_FeedManager_Model_Feed_Fields::exported($feed));
+
+        $generator = new \Maho_FeedManager_Model_Generator();
+        $generator->generatePreview($feed, 1);
+        $generatorMapper = (new \ReflectionProperty(\Maho_FeedManager_Model_Generator::class, '_mapper'))->getValue($generator);
+        self::assertInstanceOf(\MM_ConfigurableChildPrice_Model_FeedManager_Mapper::class, $generatorMapper);
+    }
+
+    public function testFeedManagerMapperUsesChildPricesForVariantsInChildMode(): void
+    {
+        $fixture = $this->createFixture();
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
+
+        $feed = Mage::getModel('feedmanager/feed')->setPlatform('google')->setStoreId(1)->setTaxMode('excl');
+        $mapper = new \MM_ConfigurableChildPrice_Model_FeedManager_Mapper($feed);
+        $mapper->setExtractGallery(false);
+
+        $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+        $rowA = $mapper->extractProductData($childA);
+        self::assertEqualsWithDelta(8.0, (float) $rowA['final_price'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $rowA['price'], 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $rowA['regular_price'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $rowA['special_price'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $rowA['parent_price'], 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $rowA['parent_regular_price'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $rowA['parent_special_price'], 0.0001);
+
+        $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
+        $rowB = $mapper->extractProductData($childB);
+        self::assertEqualsWithDelta(20.0, (float) $rowB['final_price'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $rowB['regular_price'], 0.0001);
+        self::assertEmpty($rowB['special_price']);
+
+        $pricedModel = (new \ReflectionMethod($mapper, '_withVariantPrices'))->invoke($mapper, $childA, $childA);
+        self::assertEqualsWithDelta(8.0, (float) $pricedModel->getData('final_price'), 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $pricedModel->getData('price'), 0.0001);
+    }
+
+    public function testFeedManagerMapperKeepsParentDeltaPricesInParentMode(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([$parentId], [
+            'configurable_child_price_mode' => \MM_ConfigurableChildPrice_Helper_Data::MODE_PARENT,
+            'price' => 20.0,
+            'special_price' => null,
+        ], 1);
+
+        $feed = Mage::getModel('feedmanager/feed')->setPlatform('google')->setStoreId(1)->setTaxMode('excl');
+        $mapper = new \MM_ConfigurableChildPrice_Model_FeedManager_Mapper($feed);
+        $mapper->setExtractGallery(false);
+        $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+
+        $row = $mapper->extractProductData($childA);
+
+        self::assertEqualsWithDelta(20.0, (float) $row['final_price'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $row['regular_price'], 0.0001);
+        self::assertEmpty($row['special_price']);
+    }
+
+    public function testContentNegotiationRendererUsesChildPricesInChildMode(): void
+    {
+        $fixture = $this->createFixture();
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        Mage::register('current_product', $parent);
+        Mage::register('product', $parent);
+        try {
+            $renderer = Mage::getModel('contentnegotiation/renderer_product');
+            self::assertInstanceOf(\MM_ConfigurableChildPrice_Model_ContentNegotiation_Renderer_Product::class, $renderer);
+            $markdown = (string) $renderer->render();
+        } finally {
+            Mage::unregister('current_product');
+            Mage::unregister('product');
+        }
+
+        $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+        $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
+        self::assertSame((string) $childA->getSku(), $this->markdownSkuForPrice($markdown, $this->markdownFormattedPrice(8.0)));
+        self::assertSame((string) $childB->getSku(), $this->markdownSkuForPrice($markdown, $this->markdownFormattedPrice(20.0)));
+    }
+
+    public function testContentNegotiationRendererKeepsParentDeltaPricesInParentMode(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([$parentId], [
+            'configurable_child_price_mode' => \MM_ConfigurableChildPrice_Helper_Data::MODE_PARENT,
+            'price' => 20.0,
+            'special_price' => null,
+        ], 1);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        Mage::register('current_product', $parent);
+        Mage::register('product', $parent);
+        try {
+            $markdown = (string) Mage::getModel('contentnegotiation/renderer_product')->render();
+        } finally {
+            Mage::unregister('current_product');
+            Mage::unregister('product');
+        }
+
+        $price = $this->markdownFormattedPrice(20.0);
+        self::assertStringContainsString($price, $markdown);
+        self::assertGreaterThanOrEqual(2, substr_count($markdown, '| ' . $price . ' |'));
     }
 
     /**
@@ -426,6 +804,70 @@ final class PriceModeIntegrationTest extends MahoTestCase
             $result['value_c'] = $valueC;
         }
         return $result;
+    }
+
+    private function markdownFormattedPrice(float $price): string
+    {
+        return (string) Mage::helper('core/string')->htmlToText(
+            (string) Mage::app()->getStore()->formatPrice($price, false),
+        );
+    }
+
+    private function markdownSkuForPrice(string $markdown, string $formattedPrice): string
+    {
+        $skuIndex = null;
+        foreach (explode("\n", $markdown) as $line) {
+            $line = trim($line);
+            if (!str_starts_with($line, '|')) {
+                $skuIndex = null;
+                continue;
+            }
+            $cells = array_map(trim(...), explode('|', trim($line, '|')));
+            if ($skuIndex === null) {
+                $found = array_search('SKU', $cells, true);
+                if ($found !== false) {
+                    $skuIndex = (int) $found;
+                }
+                continue;
+            }
+            if (isset($cells[$skuIndex + 1]) && $cells[$skuIndex + 1] === $formattedPrice) {
+                return $cells[$skuIndex];
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * @return array{0: int, 1: int} website id and default store id
+     */
+    private function createSecondaryWebsiteStore(): array
+    {
+        $code = 'ccp_mirror_' . strtolower(substr(uniqid(), -8));
+        $website = Mage::getModel('core/website')
+            ->setCode($code)
+            ->setName('CCP Mirror Website')
+            ->setSortOrder(99)
+            ->save();
+        $group = Mage::getModel('core/store_group')
+            ->setWebsiteId((int) $website->getId())
+            ->setName('CCP Mirror Group')
+            ->setRootCategoryId((int) Mage::app()->getStore(1)->getRootCategoryId())
+            ->save();
+        $store = Mage::getModel('core/store')
+            ->setCode($code)
+            ->setWebsiteId((int) $website->getId())
+            ->setGroupId((int) $group->getId())
+            ->setName('CCP Mirror Store')
+            ->setIsActive(true)
+            ->setSortOrder(99)
+            ->save();
+        $website->setDefaultGroupId((int) $group->getId())->save();
+        $group->setDefaultStoreId((int) $store->getId())->save();
+        Mage::app()->setIsSingleStoreModeAllowed(false);
+        Mage::app()->reinitStores();
+
+        return [(int) $website->getId(), (int) $store->getId()];
     }
 
     private function childPriceMode(): int

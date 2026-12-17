@@ -13,7 +13,10 @@ SPDX-License-Identifier: OSL-3.0
 Prices a configurable product from its selected child product instead of the parent price plus option deltas.
 The behavior is controlled by a global setting (off by default) and can be overridden per configurable product.
 It includes the full child price chain: regular price, special price with dates, customer group price, tier prices and catalog price rules.
-In child price mode, out-of-stock child options follow the store setting about showing out-of-stock products, the starting price comes from the cheapest available child, and quantity increments come from the selected child (shown on the product page and enforced in the cart).
+
+The parent product price and option price differences are ignored in child price mode.
+The order, invoice and credit memo lines stay the same: the configurable parent is the priced line and the child line is zero.
+The tax class is the parent tax class.
 
 ## Requirements
 
@@ -42,17 +45,47 @@ Each configurable product has a **Configurable Child Price Mode** attribute in t
 - **Child Product Price**: always use the selected child price.
 - **Parent Price with Option Deltas**: always use the parent price plus option deltas.
 
-The order, invoice and credit memo lines stay the same: the configurable parent is the priced line and the child line is zero.
-The tax class is the parent tax class.
-See `docs/user/child-price-mode.md` for the merchant guide and `docs/developer/configurable-child-price.md` for the technical notes.
+### Parent price mirror
 
-## Known gaps
+Some modules read the Price and Special Price attributes of the parent product, for example product label rules. In child price mode the module mirrors the cheapest available child "From" price on each configurable parent, per website and for the guest customer group:
 
-These consumers still read option price deltas until the core refactor is applied:
+- **Price** becomes the child list price.
+- **Special Price** becomes the child final price when it is lower than its list price; otherwise it stays empty.
+- **Special From Date** and **Special To Date** on the parent are cleared.
+- If no enabled child exists, the parent mirrors Price `0` and an empty Special Price.
 
-- Feed Manager feeds (`Maho_FeedManager_Model_Mapper`).
-- Content Negotiation markdown product renderer variant table.
-- Catalog product API variant prices (`Mage_Catalog_Api_ProductProvider`).
+The mirror is updated when a child or parent is saved, when a child stock item changes, when Product Prices is reindexed and by an hourly cron job, so special price dates and catalog price rules stay aligned.
+
+The mirrored values are a display summary for modules that read parent attributes. Cart and product page prices still use the selected child, including its tier prices, customer group price and catalog price rules. Switching to **Parent Price with Option Deltas** or turning the global setting off leaves the last mirrored values as the starting parent values; the module does not store or restore a previous parent price.
+
+### Admin price fields
+
+While the effective mode of the product is child price (**Child Product Price**, or **Use Global Setting** with the global setting on), the admin product edit page disables the parent **Price**, **Special Price**, **Special From Date**, **Special To Date**, **Tier Price** and **Group Price** fields.
+Tier and group price rows are not mirrored and are not cleared: they remain available when switching back to parent price mode. The fields become editable again when the product uses **Parent Price with Option Deltas**.
+
+## Prices, tiers and discounts
+
+In child price mode the price of a configurable product on a product page or in a list comes from the cheapest available child while no option is selected. After the shopper selects all options the page shows the price of that child.
+
+- **Price**, **Special Price**, **Group Price**, **Tier Price** and catalog price rules go on the child product.
+- Tier prices use the quantity of the selected variant line.
+- The parent can still have catalog price rules; they apply to the child price with the lower of the two prices, as in the default mode.
+- Custom options on the parent are added to the child price.
+
+## Stock and quantity increments
+
+Out-of-stock child options follow the store setting **Display Out of Stock Products**: when out-of-stock products are hidden, their options are not offered and the starting price uses the cheapest in-stock child. When out-of-stock products are shown, the option is still not selectable.
+
+In child price mode quantity increments come from the selected child, not from the configurable parent.
+When the selected child has **Enable Qty Increments** set with **Qty Increments** 2, the product page shows the increments message, updates the quantity field step and minimum, and sets the default quantity to a valid multiple. Switching to a child without increments restores the quantity the shopper had before the automatic adjustment, keeping a value the shopper typed themselves. The cart accepts only quantities that are multiples of 2; the parent increments setting is ignored in this mode.
+
+When the global setting and every product override are back to the parent price mode, the storefront and the price index behave as before.
+
+## Reindexing
+
+The price index stores the lowest child list price, the lowest and highest child final prices, and the lowest child tier and group prices on the parent row.
+Child saves, parent saves, import and mass actions update the parent row. A change to the global setting marks **Product Prices** for reindexing.
+Run **System > Index Management > Product Prices** or `./maho index:reindex catalog_product_price` after changing the global setting.
 
 ## Development
 

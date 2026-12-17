@@ -10,6 +10,9 @@ declare(strict_types=1);
 
 class MM_ConfigurableChildPrice_Model_Observer
 {
+    /** @var array<int, list<int>> */
+    private static array $parentIdsBeforeDelete = [];
+
     #[Maho\Config\Observer('catalog_product_save_commit_after')]
     public function cleanParentCacheAfterSave(Maho\Event\Observer $observer): void
     {
@@ -20,6 +23,10 @@ class MM_ConfigurableChildPrice_Model_Observer
                 return;
             }
             $this->cleanParentCaches($product);
+            $productId = (int) $product->getId();
+            $parentIds = $this->getParentIds($productId);
+            $parentIds[] = $productId;
+            (new MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents($parentIds);
         } catch (\Throwable $e) {
             Mage::logException($e);
         }
@@ -34,7 +41,53 @@ class MM_ConfigurableChildPrice_Model_Observer
             if (!$product instanceof Mage_Catalog_Model_Product) {
                 return;
             }
+            $productId = (int) $product->getId();
+            $parentIds = $this->getParentIds($productId);
+            if ($parentIds !== []) {
+                self::$parentIdsBeforeDelete[$productId] = $parentIds;
+            }
             $this->cleanParentCaches($product);
+        } catch (\Throwable $e) {
+            Mage::logException($e);
+        }
+    }
+
+    #[Maho\Config\Observer('catalog_product_delete_after_done')]
+    public function syncParentPricesAfterDelete(Maho\Event\Observer $observer): void
+    {
+        try {
+            $event = $observer->getEvent();
+            $product = $event?->getProduct();
+            if (!$product instanceof Mage_Catalog_Model_Product) {
+                return;
+            }
+            $productId = (int) $product->getId();
+            $parentIds = self::$parentIdsBeforeDelete[$productId] ?? [];
+            unset(self::$parentIdsBeforeDelete[$productId]);
+            if ($parentIds !== []) {
+                (new MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents($parentIds);
+            }
+        } catch (\Throwable $e) {
+            Mage::logException($e);
+        }
+    }
+
+    #[Maho\Config\Observer('cataloginventory_stock_item_save_after')]
+    public function syncParentPricesAfterStockSave(Maho\Event\Observer $observer): void
+    {
+        try {
+            $event = $observer->getEvent();
+            if ($event === null) {
+                return;
+            }
+            $item = $event->getItem();
+            if (!$item instanceof Mage_CatalogInventory_Model_Stock_Item) {
+                return;
+            }
+            $parentIds = $this->getParentIds((int) $item->getProductId());
+            if ($parentIds !== []) {
+                (new MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents($parentIds);
+            }
         } catch (\Throwable $e) {
             Mage::logException($e);
         }
@@ -117,15 +170,14 @@ class MM_ConfigurableChildPrice_Model_Observer
             return;
         }
 
-        $parentIds = Mage::getResourceSingleton('catalog/product_type_configurable')
-            ->getParentIdsByChild($productId);
+        $parentIds = $this->getParentIds($productId);
         if ($parentIds === []) {
             return;
         }
 
         /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
         $helper = Mage::helper('configurablechildprice');
-        foreach (array_unique(array_map(intval(...), $parentIds)) as $parentId) {
+        foreach ($parentIds as $parentId) {
             if (!$helper->isChildPriceModeForProductId($parentId, $product->getStoreId())) {
                 continue;
             }
@@ -133,5 +185,20 @@ class MM_ConfigurableChildPrice_Model_Observer
                 ->setId($parentId)
                 ->cleanModelCache();
         }
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function getParentIds(int $productId): array
+    {
+        if ($productId <= 0) {
+            return [];
+        }
+
+        $parentIds = Mage::getResourceSingleton('catalog/product_type_configurable')
+            ->getParentIdsByChild($productId);
+
+        return array_values(array_unique(array_map(intval(...), $parentIds)));
     }
 }

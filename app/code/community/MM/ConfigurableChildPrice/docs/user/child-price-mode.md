@@ -38,6 +38,21 @@ The attribute is global and accepts three values:
 
 Saving a product whose mode changed marks **Product Prices** for reindexing.
 
+## Parent price mirror
+
+Some modules read the Price and Special Price attributes of the parent product, for example product label rules. In child price mode the module mirrors the cheapest available child "From" price on each configurable parent, per website and for the guest customer group:
+
+- **Price** becomes the child list price.
+- **Special Price** becomes the child final price when it is lower than its list price; otherwise it stays empty.
+- **Special From Date** and **Special To Date** on the parent are cleared.
+- If no enabled child exists, the parent mirrors Price `0` and an empty Special Price.
+
+The mirrored values are a display summary for modules that read parent attributes. Cart and product page prices still use the selected child, including its tier prices, customer group price and catalog price rules. Switching to **Parent Price with Option Deltas** or turning the global setting off leaves the last mirrored values as the starting parent values; the module does not store or restore a previous parent price.
+
+While the effective mode of the product is child price (**Child Product Price**, or **Use Global Setting** with the global setting on), the admin product edit page disables the parent **Price**, **Special Price**, **Special From Date**, **Special To Date**, **Tier Price** and **Group Price** fields. Tier and group price rows are not mirrored and are not cleared: they remain available when switching back to parent price mode. The fields become editable again when the product uses **Parent Price with Option Deltas**.
+
+The mirror is updated when a child or parent is saved, when a child stock item changes, when Product Prices is reindexed and by an hourly cron job, so special price dates and catalog price rules stay aligned.
+
 ## Prices, tiers and discounts
 
 In child price mode the price of a configurable product on a product page or in a list comes from the cheapest available child while no option is selected.
@@ -64,12 +79,4 @@ The price index stores the lowest child list price, the lowest and highest child
 Child saves, parent saves, import and mass actions update the parent row. A change to the global setting marks **Product Prices** for reindexing.
 Run **System > Index Management > Product Prices** or `./maho index:reindex catalog_product_price` after changing the global setting.
 
-## Known gaps
-
-These consumers still read the option price differences until the core refactor is applied in the upstream project:
-
-- Feed Manager feeds.
-- The Content Negotiation markdown product renderer variant table.
-- The catalog product API variant prices.
-
-See the developer page for details.
+See the developer page for the technical details.

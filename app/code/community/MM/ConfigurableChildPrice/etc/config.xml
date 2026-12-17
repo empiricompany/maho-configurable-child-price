@@ -17,8 +17,12 @@ SPDX-License-Identifier: OSL-3.0
         </docs>
 
         <models>
+            <configurablechildprice>
+                <class>MM_ConfigurableChildPrice_Model</class>
+            </configurablechildprice>
             <catalog>
                 <rewrite>
+                    <product_type_configurable>MM_ConfigurableChildPrice_Model_Product_Type_Configurable</product_type_configurable>
                     <product_type_configurable_price>MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price</product_type_configurable_price>
                     <product_indexer_price>MM_ConfigurableChildPrice_Model_Product_Indexer_Price</product_indexer_price>
                 </rewrite>
@@ -33,6 +37,16 @@ SPDX-License-Identifier: OSL-3.0
                     <stock_item>MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item</stock_item>
                 </rewrite>
             </cataloginventory>
+            <feedmanager>
+                <rewrite>
+                    <mapper>MM_ConfigurableChildPrice_Model_FeedManager_Mapper</mapper>
+                </rewrite>
+            </feedmanager>
+            <contentnegotiation>
+                <rewrite>
+                    <renderer_product>MM_ConfigurableChildPrice_Model_ContentNegotiation_Renderer_Product</renderer_product>
+                </rewrite>
+            </contentnegotiation>
         </models>
 
         <blocks>
@@ -105,6 +119,13 @@ SPDX-License-Identifier: OSL-3.0
     </frontend>
 
     <adminhtml>
+        <layout>
+            <updates>
+                <configurablechildprice module="MM_ConfigurableChildPrice">
+                    <file>configurablechildprice.xml</file>
+                </configurablechildprice>
+            </updates>
+        </layout>
         <translate>
             <modules>
                 <MM_ConfigurableChildPrice>

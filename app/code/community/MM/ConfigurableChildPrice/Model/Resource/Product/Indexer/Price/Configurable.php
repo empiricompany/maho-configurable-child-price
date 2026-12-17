@@ -31,6 +31,12 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             $this->rollBack();
             throw $e;
         }
+
+        try {
+            (new MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncAll();
+        } catch (\Throwable $e) {
+            Mage::logException($e);
+        }
         return $this;
     }
 
@@ -50,6 +56,12 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         $this->_applyChildPriceCustomOptionMax();
         $this->_applyParentDeltaConfigurableOptions();
         $this->_movePriceDataToIndexTable();
+
+        try {
+            (new MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents(array_values(array_map(intval(...), $entityIds)));
+        } catch (\Throwable $e) {
+            Mage::logException($e);
+        }
 
         return $this;
     }

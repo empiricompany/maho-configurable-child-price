@@ -35,17 +35,34 @@ class MM_ConfigurableChildPrice_Block_Catalog_Product_Price extends Mage_Catalog
 
         $originalProduct = $product;
         $priceModel = $helper->getConfigurablePriceModel($originalProduct);
-        $from = $priceModel->getFromPrice($originalProduct);
+        $selectedChild = $priceModel->getSelectedChild($originalProduct);
+        $isFromPrice = $selectedChild === null;
         $clone = clone $originalProduct;
-        if ($from !== null) {
-            $clone->setData('price', (float) $from['regular']);
-            $clone->setFinalPrice((float) $from['final']);
-        } else {
-            $clone->setData('price', 0.0);
-            $clone->setFinalPrice(0.0);
+        if ($selectedChild !== null) {
+            $selectedChildId = (int) $selectedChild->getId();
+            $childPrices = $priceModel->getChildPrices($originalProduct);
+            $regularPrice = isset($childPrices[$selectedChildId])
+                ? (float) $childPrices[$selectedChildId]['regular']
+                : (float) $selectedChild->getPrice();
+            $priceProduct = clone $originalProduct;
+            $priceProduct->setFinalPrice(null);
+            $priceProduct->setData('calculated_final_price', null);
+            $configuredFinalPrice = (float) $priceProduct->getFinalPrice();
+            $clone->setData('price', $regularPrice);
+            $clone->setFinalPrice($configuredFinalPrice);
             $clone->setData('minimal_price', null);
-            $clone->setData('tier_price', []);
-            $clone->setData('group_price', []);
+        } else {
+            $from = $priceModel->getFromPrice($originalProduct);
+            if ($from !== null) {
+                $clone->setData('price', (float) $from['regular']);
+                $clone->setFinalPrice((float) $from['final']);
+            } else {
+                $clone->setData('price', 0.0);
+                $clone->setFinalPrice(0.0);
+                $clone->setData('minimal_price', null);
+                $clone->setData('tier_price', []);
+                $clone->setData('group_price', []);
+            }
         }
         $renderProduct = $clone;
 
@@ -56,7 +73,8 @@ class MM_ConfigurableChildPrice_Block_Catalog_Product_Price extends Mage_Catalog
             $this->setData('product', $originalProduct);
         }
 
-        if ($this->getDisplayMinimalPrice()
+        if ($isFromPrice
+            && $this->getDisplayMinimalPrice()
             && $html !== ''
             && !str_contains($html, 'minimal-price-link')
         ) {

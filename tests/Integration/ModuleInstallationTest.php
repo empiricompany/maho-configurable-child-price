@@ -31,6 +31,19 @@ final class ModuleInstallationTest extends MahoTestCase
         self::assertNotNull($attribute);
         self::assertTrue((bool) $attribute->getId());
         self::assertContains('configurable', array_map('strval', (array) $attribute->getApplyTo()));
+        self::assertInstanceOf(\MM_ConfigurableChildPrice_Model_Source_Mode::class, $attribute->getSource());
+        $options = $attribute->getSource()->getAllOptions(false);
+        self::assertCount(3, $options);
+        self::assertSame(['0', '1', '2'], array_map(static fn(array $option): string => (string) $option['value'], $options));
+    }
+
+    public function testAdminPriceLockBlockExposesGlobalSetting(): void
+    {
+        $block = Mage::app()->getLayout()->createBlock('configurablechildprice/adminhtml_product_price_lock');
+        self::assertInstanceOf(\MM_ConfigurableChildPrice_Block_Adminhtml_Product_Price_Lock::class, $block);
+        $config = Mage::helper('core')->jsonDecode($block->getJsonConfig());
+        self::assertIsArray($config);
+        self::assertFalse($config['globalEnabled']);
     }
 
     public function testTheModuleClassesAreAutoloadable(): void
@@ -39,10 +52,17 @@ final class ModuleInstallationTest extends MahoTestCase
             \MM_ConfigurableChildPrice_Helper_Data::class,
             \MM_ConfigurableChildPrice_Helper_ConfigurableSwatches_ListPrice::class,
             \MM_ConfigurableChildPrice_Model_Observer::class,
+            \MM_ConfigurableChildPrice_Model_Api_Observer::class,
+            \MM_ConfigurableChildPrice_Model_ContentNegotiation_Renderer_Product::class,
+            \MM_ConfigurableChildPrice_Model_FeedManager_Mapper::class,
+            \MM_ConfigurableChildPrice_Model_Cron::class,
+            \MM_ConfigurableChildPrice_Model_ParentPriceMirror::class,
             \MM_ConfigurableChildPrice_Model_Product_Indexer_Price::class,
+            \MM_ConfigurableChildPrice_Model_Product_Type_Configurable::class,
             \MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price::class,
             \MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurable::class,
             \MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item::class,
+            \MM_ConfigurableChildPrice_Block_Adminhtml_Product_Price_Lock::class,
             \MM_ConfigurableChildPrice_Block_Catalog_Product_Price::class,
             \MM_ConfigurableChildPrice_Block_CatalogInventory_Qtyincrements::class,
             \MM_ConfigurableChildPrice_Block_Checkout_Cart_Item_Renderer_Configurable::class,
