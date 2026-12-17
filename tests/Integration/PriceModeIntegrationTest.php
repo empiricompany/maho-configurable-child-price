@@ -574,7 +574,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
         Mage::register('product', $parent);
         try {
             $renderer = Mage::getModel('contentnegotiation/renderer_product');
-            self::assertInstanceOf(\MM_ConfigurableChildPrice_Model_ContentNegotiation_Renderer_Product::class, $renderer);
+            self::assertSame(\Maho_ContentNegotiation_Model_Renderer_Product::class, get_class($renderer));
             $markdown = (string) $renderer->render();
         } finally {
             Mage::unregister('current_product');

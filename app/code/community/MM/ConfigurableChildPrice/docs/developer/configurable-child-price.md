@@ -123,30 +123,22 @@ SPDX-License-Identifier: OSL-3.0
     (with parent catalog rules applied), special price and special dates, caching child price data per
     parent. In parent mode it delegates to `parent::_getVariantPrices()`. Both `_applyVariantPrices()`
     and `_withVariantPrices()` use this method, so dynamic rules see the child prices too.
-- Content Negotiation renderer rewrite:
-  - `contentnegotiation/renderer_product` is rewritten to
-    `MM_ConfigurableChildPrice_Model_ContentNegotiation_Renderer_Product`; `Maho_ContentNegotiation_Model_Resolver`
-    resolves the alias with `Mage::getModel()`, so all markdown product requests use the override.
-  - The subclass delegates to `parent::render()` for the complete core markdown and, only for a
-    configurable product in child price mode, rewrites the `Price` cells of the `## Options` table by
-    matching child SKU cells. Child final prices come from the configurable price model
-    (`getChildren()`/`prepareChild()`) with parent catalog rules applied and use the core
-    `displayPrice()`/`formatPrice()` helpers for tax, currency and locale formatting. Parent mode,
-    non-configurable products and products without variants return the core output unchanged.
-  - Upstream PR to remove this override: [MahoCommerce/maho#2162](https://github.com/MahoCommerce/maho/pull/2162),
-    branch `feat/contentnegotiation-product-variants-event`, pending review and merge. It adds the
-    `contentnegotiation_product_variants_build` event in `Maho_ContentNegotiation_Model_Renderer_Product::variantTable()`
-    with a transport of structured variant rows (`child`, `sku`, `attributes`, `price`, `availability`).
-    Once merged, remove the `contentnegotiation/renderer_product` rewrite from `etc/config.xml`, delete
-    `Model/ContentNegotiation/Renderer/Product.php`, add an observer on the event that replaces each
-    variant `price` with the child final price from the configurable price model, and update the
-    package tests and notes.
+- Content Negotiation observer:
+  - `Model/ContentNegotiation/Observer` observes `contentnegotiation_product_variants_build`, dispatched
+    by `Maho_ContentNegotiation_Model_Renderer_Product::variantTable()` after the core builds the default
+    variant rows. Core support was merged via [MahoCommerce/maho#2162](https://github.com/MahoCommerce/maho/pull/2162)
+    in `0b3c8d0ef`.
+  - In child price mode for a configurable product, the observer replaces the `price` of every variant
+    row matched by child product ID with the child final price from `getVariantPriceMap()` with parent
+    catalog rules applied. Rows with `child` null, parent mode and non-configurable products keep the
+    core defaults. The core still renders the table, formats prices with `displayPrice()`/`formatPrice()`,
+    escapes cells and caches the document; there is no renderer rewrite.
 - Feed Manager core support: upstream PR [MahoCommerce/maho#2161](https://github.com/MahoCommerce/maho/pull/2161)
   was merged in `388d75c14`. The package uses only the `feedmanager/mapper` rewrite; the former
   `feedmanager/generator` and `feedmanager/generator_batch` overrides were removed. Keep the core
   version aligned with that commit or later so field discovery, previews, batch and generation keep
   resolving the mapper through the model factory.
-- Broader Content Negotiation core follow-up: after the event lands, a wider refactor can still move
-  variant price calculation to one public method on the configurable price model and route Feed
-  Manager, `Maho_ContentNegotiation_Model_Renderer_Product` and the product API through it, removing
-  the need for the Content Negotiation observer and API observer overrides in this package.
+- Broader Content Negotiation core follow-up: a wider refactor can still move variant price calculation
+  to one public method on the configurable price model and route Feed Manager,
+  `Maho_ContentNegotiation_Model_Renderer_Product` and the product API through it, removing the need
+  for the Content Negotiation observer and API observer overrides in this package.

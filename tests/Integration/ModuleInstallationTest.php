@@ -53,7 +53,7 @@ final class ModuleInstallationTest extends MahoTestCase
             \MM_ConfigurableChildPrice_Helper_ConfigurableSwatches_ListPrice::class,
             \MM_ConfigurableChildPrice_Model_Observer::class,
             \MM_ConfigurableChildPrice_Model_Api_Observer::class,
-            \MM_ConfigurableChildPrice_Model_ContentNegotiation_Renderer_Product::class,
+            \MM_ConfigurableChildPrice_Model_ContentNegotiation_Observer::class,
             \MM_ConfigurableChildPrice_Model_FeedManager_Mapper::class,
             \MM_ConfigurableChildPrice_Model_Cron::class,
             \MM_ConfigurableChildPrice_Model_ParentPriceMirror::class,

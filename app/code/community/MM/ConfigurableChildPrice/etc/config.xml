@@ -42,11 +42,6 @@ SPDX-License-Identifier: OSL-3.0
                     <mapper>MM_ConfigurableChildPrice_Model_FeedManager_Mapper</mapper>
                 </rewrite>
             </feedmanager>
-            <contentnegotiation>
-                <rewrite>
-                    <renderer_product>MM_ConfigurableChildPrice_Model_ContentNegotiation_Renderer_Product</renderer_product>
-                </rewrite>
-            </contentnegotiation>
         </models>
 
         <blocks>
