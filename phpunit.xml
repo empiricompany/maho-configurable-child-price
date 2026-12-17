@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
+SPDX-License-Identifier: OSL-3.0
+-->
+<phpunit bootstrap="vendor/autoload.php" cacheDirectory=".phpunit.cache"
+         colors="true" failOnWarning="true" failOnRisky="true">
+    <testsuites>
+        <testsuite name="Empiricompany ConfigurableChildPrice">
+            <directory>tests</directory>
+        </testsuite>
+    </testsuites>
+</phpunit>

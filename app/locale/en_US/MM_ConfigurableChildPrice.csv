@@ -1,0 +1,8 @@
+"<strong style=""color:red"">Warning!</strong> Changing this setting changes the price calculation of every configurable product that uses the global setting and requires reindexing Product Prices. Configurable products can override this setting with their own Configurable Child Price Mode attribute.","<strong style=""color:red"">Warning!</strong> Changing this setting changes the price calculation of every configurable product that uses the global setting and requires reindexing Product Prices. Configurable products can override this setting with their own Configurable Child Price Mode attribute."
+"Child Product Price","Child Product Price"
+"Configurable Child Price","Configurable Child Price"
+"Configurable Child Price Mode","Configurable Child Price Mode"
+"Discount","Discount"
+"Parent Price with Option Deltas","Parent Price with Option Deltas"
+"Use Child Product Price","Use Child Product Price"
+"Use Global Setting","Use Global Setting"

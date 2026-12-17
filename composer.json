@@ -1,0 +1,58 @@
+{
+    "name": "empiricompany/maho-configurable-child-price",
+    "description": "Prices configurable products from the selected child product, with a global setting and a per-product override",
+    "keywords": [
+        "maho",
+        "catalog",
+        "configurable",
+        "price",
+        "child price"
+    ],
+    "license": "OSL-3.0",
+    "type": "maho-module",
+    "require": {
+        "php": ">=8.5"
+    },
+    "require-dev": {
+        "friendsofphp/php-cs-fixer": "*",
+        "mahocommerce/maho": "dev-main",
+        "mahocommerce/maho-phpstan-plugin": "*",
+        "pestphp/pest": "^5",
+        "phpstan/phpstan": "*",
+        "phpstan/phpstan-deprecation-rules": "*",
+        "phpstan/phpstan-strict-rules": "*",
+        "rector/rector": "*"
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Empiricompany\\ConfigurableChildPrice\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "allow-plugins": {
+            "mahocommerce/maho-composer-plugin": true,
+            "pestphp/pest-plugin": true
+        },
+        "platform": {
+            "php": "8.5.12"
+        }
+    },
+    "minimum-stability": "dev",
+    "prefer-stable": true,
+    "scripts": {
+        "test": "vendor/bin/pest",
+        "test:db": "php tests/pest-with-test-db.php",
+        "lint": "find app tests -type f -name '*.php' -exec php -l {} +",
+        "cs": "vendor/bin/php-cs-fixer fix --dry-run --diff",
+        "cs-fix": "vendor/bin/php-cs-fixer fix",
+        "phpstan": "vendor/bin/phpstan analyze",
+        "rector": "vendor/bin/rector --dry-run",
+        "check": [
+            "@test",
+            "@lint",
+            "@cs",
+            "@phpstan",
+            "@rector"
+        ]
+    }
+}

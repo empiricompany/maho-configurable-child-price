@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<!--
+SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
+SPDX-License-Identifier: OSL-3.0
+-->
+<layout version="0.1.0">
+    <default>
+        <reference name="catalog_product_price_template">
+            <action method="addPriceBlockType">
+                <type>configurable</type>
+                <block>configurablechildprice/catalog_product_price</block>
+                <template>catalog/product/price.phtml</template>
+            </action>
+        </reference>
+        <reference name="head">
+            <action method="addCss"><stylesheet>css/configurablechildprice.css</stylesheet></action>
+        </reference>
+    </default>
+    <catalog_product_view>
+        <reference name="head">
+            <action method="addJs"><script>configurablechildprice/product.js</script></action>
+        </reference>
+    </catalog_product_view>
+</layout>

@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!--
+SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
+SPDX-License-Identifier: OSL-3.0
+-->
+<config>
+    <modules>
+        <MM_ConfigurableChildPrice>
+            <active>true</active>
+            <codePool>community</codePool>
+            <depends>
+                <Mage_Catalog/>
+                <Mage_CatalogRule/>
+                <Mage_CatalogInventory/>
+                <Mage_Tax/>
+            </depends>
+        </MM_ConfigurableChildPrice>
+    </modules>
+</config>
