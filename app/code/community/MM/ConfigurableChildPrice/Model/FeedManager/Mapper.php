@@ -50,15 +50,14 @@ class MM_ConfigurableChildPrice_Model_FeedManager_Mapper extends Maho_FeedManage
             }
         }
 
-        $finalPrice = max(0.0, $this->applyParentCatalogRule($parent, $childData['final']));
         $regularPrice = max(0.0, $childData['regular']);
         $specialPrice = $childData['special_price'] === null ? null : max(0.0, $childData['special_price']);
 
         return [
-            'final_price' => $finalPrice,
+            'final_price' => $childData['final'],
             'regular_price' => $regularPrice,
             'special_price' => $specialPrice,
-            'price' => $finalPrice,
+            'price' => $childData['final'],
             'special_from_date' => $childData['special_from_date'],
             'special_to_date' => $childData['special_to_date'],
             'sale_price_effective_date' => Mage::helper('feedmanager/date')->toIso8601Range(
@@ -83,6 +82,7 @@ class MM_ConfigurableChildPrice_Model_FeedManager_Mapper extends Maho_FeedManage
         $priceModel = $helper->getConfigurablePriceModel($parent);
         $data = [];
         foreach ($priceModel->getChildren($parent) as $child) {
+            $priceModel->prepareChild($parent, $child);
             $data[(int) $child->getId()] = $this->childPriceData($parent, $child, $priceModel);
         }
 
@@ -118,29 +118,14 @@ class MM_ConfigurableChildPrice_Model_FeedManager_Mapper extends Maho_FeedManage
         Mage_Catalog_Model_Product $child,
         MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price $priceModel,
     ): array {
-        $priceModel->prepareChild($parent, $child);
-        $child->setFinalPrice(null);
         $specialPrice = $child->getSpecialPrice();
 
         return [
-            'final' => (float) $child->getFinalPrice(),
+            'final' => $priceModel->getEffectiveChildFinalPrice($parent, $child),
             'regular' => (float) ($child->getPrice() ?? 0.0),
             'special_price' => $specialPrice === null ? null : (float) $specialPrice,
             'special_from_date' => $child->getSpecialFromDate(),
             'special_to_date' => $child->getSpecialToDate(),
         ];
-    }
-
-    private function applyParentCatalogRule(Mage_Catalog_Model_Product $parent, float $childFinal): float
-    {
-        $pricedParent = clone $parent;
-        $pricedParent->setFinalPrice($childFinal);
-        Mage::dispatchEvent('catalog_product_get_final_price', [
-            'product' => $pricedParent,
-            'qty' => null,
-        ]);
-        $final = $pricedParent->getData('final_price');
-
-        return $final === null ? $childFinal : (float) $final;
     }
 }

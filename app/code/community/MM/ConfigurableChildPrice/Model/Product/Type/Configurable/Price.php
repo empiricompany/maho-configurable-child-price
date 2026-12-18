@@ -9,8 +9,8 @@
 declare(strict_types=1);
 
 /**
- * @phpstan-type ChildPrice array{final: float, regular: float}
- * @phpstan-type VariantPrice array{final: float, regular: float, attributes: array<string, int|string>}
+ * @phpstan-type ChildPrice array{final: float, regular: float, raw_final: float}
+ * @phpstan-type VariantPrice array{final: float, regular: float, raw_final: float, attributes: array<string, int|string>}
  */
 class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Mage_Catalog_Model_Product_Type_Configurable_Price
 {
@@ -32,26 +32,37 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             return $product->getCalculatedFinalPrice();
         }
 
-        $child = $this->getSelectedChild($product);
+        $child = $this->getSelectedChild($product, !$this->isQuoteItemProduct($product));
         if ($child !== null) {
-            $this->prepareChild($product, $child);
-            $child->setFinalPrice(null);
-            $base = (float) $child->getFinalPrice($qty);
+            $base = $this->calculateRawChildFinalPrice($product, $child, $qty);
+            $base = $this->applyParentCatalogRule($product, $base, $qty, $product);
         } else {
             $from = $this->getFromPrice($product, $qty);
-            $base = $from !== null ? (float) $from['final'] : 0.0;
+            $base = $from !== null
+                ? (float) $from['final']
+                : $this->applyParentCatalogRule($product, 0.0, $qty, $product);
         }
 
         $product->setFinalPrice($base);
-        Mage::dispatchEvent('catalog_product_get_final_price', ['product' => $product, 'qty' => $qty]);
-        $finalPrice = $product->getData('final_price');
-        $base = $finalPrice === null ? 0.0 : (float) $finalPrice;
-
         $finalPrice = $this->_applyOptionsPrice($product, $qty, $base);
         $finalPrice = max(0, $finalPrice);
         $product->setFinalPrice($finalPrice);
 
         return $finalPrice;
+    }
+
+    #[\Override]
+    public function getChildFinalPrice(
+        Mage_Catalog_Model_Product $product,
+        ?float $productQty,
+        Mage_Catalog_Model_Product $childProduct,
+        ?float $childProductQty,
+    ): float {
+        if (!$this->isChildPriceMode($product->getStoreId(), $product)) {
+            return parent::getChildFinalPrice($product, $productQty, $childProduct, $childProductQty);
+        }
+
+        return $this->getEffectiveChildFinalPrice($product, $childProduct, $childProductQty);
     }
 
     public function isChildPriceMode(?int $storeId = null, ?Mage_Catalog_Model_Product $product = null): bool
@@ -64,15 +75,17 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         return $helper->isEnabled($storeId);
     }
 
-    public function getSelectedChild(Mage_Catalog_Model_Product $parent): ?Mage_Catalog_Model_Product
-    {
+    public function getSelectedChild(
+        Mage_Catalog_Model_Product $parent,
+        bool $requireStorefrontEligibility = true,
+    ): ?Mage_Catalog_Model_Product {
         $simpleOption = $parent->getCustomOption('simple_product');
         if ($simpleOption !== null) {
             $value = $simpleOption->getValue();
             if ($value !== null && $value !== '') {
                 $childId = (int) $value;
                 if ($childId > 0) {
-                    $child = $this->getChildById($childId, $parent);
+                    $child = $this->getChildById($childId, $parent, $requireStorefrontEligibility);
                     if ($child !== null) {
                         if ($simpleOption instanceof Mage_Sales_Model_Quote_Item_Option) {
                             $simpleOption->setProduct($child);
@@ -101,7 +114,11 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
                         $typeInstance = $parent->getTypeInstance(true);
                         $match = $typeInstance->getProductByAttributes($attributes, $parent);
                         if ($match !== null && $match->getId()) {
-                            $child = $this->getChildById((int) $match->getId(), $parent);
+                            $child = $this->getChildById(
+                                (int) $match->getId(),
+                                $parent,
+                                $requireStorefrontEligibility,
+                            );
                             if ($child !== null) {
                                 if ($attributesOption instanceof Mage_Sales_Model_Quote_Item_Option) {
                                     $attributesOption->setProduct($child);
@@ -117,8 +134,11 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         return null;
     }
 
-    public function getChildById(int $childId, Mage_Catalog_Model_Product $parent): ?Mage_Catalog_Model_Product
-    {
+    public function getChildById(
+        int $childId,
+        Mage_Catalog_Model_Product $parent,
+        bool $requireStorefrontEligibility = true,
+    ): ?Mage_Catalog_Model_Product {
         if ($childId <= 0 || !$parent->getId()) {
             return null;
         }
@@ -138,8 +158,37 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         if (!$this->isChildOfParent((int) $parent->getId(), $childId)) {
             return null;
         }
+        if ($requireStorefrontEligibility && !$this->isChildStorefrontEligible($parent, $child)) {
+            return null;
+        }
 
         return $child;
+    }
+
+    private function isChildStorefrontEligible(
+        Mage_Catalog_Model_Product $parent,
+        Mage_Catalog_Model_Product $child,
+    ): bool {
+        if ((int) $child->getStatus() !== Mage_Catalog_Model_Product_Status::STATUS_ENABLED) {
+            return false;
+        }
+        if ((bool) $child->getRequiredOptions()) {
+            return false;
+        }
+
+        $store = $parent->getStore() ?? Mage::app()->getStore($parent->getStoreId());
+        $websiteId = (int) $store->getWebsiteId();
+        if ($websiteId > 0 && !in_array($websiteId, $child->getWebsiteIds(), true)) {
+            return false;
+        }
+
+        return true;
+    }
+
+    public function isQuoteItemProduct(Mage_Catalog_Model_Product $product): bool
+    {
+        return $product->getCustomOption('simple_product') instanceof Mage_Sales_Model_Quote_Item_Option
+            || $product->getCustomOption('attributes') instanceof Mage_Sales_Model_Quote_Item_Option;
     }
 
     /**
@@ -298,6 +347,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             $variants[$childId] = [
                 'final' => $prices[$childId]['final'],
                 'regular' => $prices[$childId]['regular'],
+                'raw_final' => $prices[$childId]['raw_final'],
                 'attributes' => $attributes,
             ];
         }
@@ -321,6 +371,108 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
     }
 
     /**
+     * Active parent catalog rule row for the parent product, with its end date when present.
+     *
+     * @return array{price: float, end_date: ?string}|null
+     */
+    public function getParentCatalogRuleData(Mage_Catalog_Model_Product $parent): ?array
+    {
+        $parentId = (int) $parent->getId();
+        if ($parentId <= 0) {
+            return null;
+        }
+
+        $productStoreId = (int) $parent->getStoreId();
+        $store = $productStoreId > 0 ? Mage::app()->getStore($productStoreId) : Mage::app()->getStore();
+        $websiteId = (int) $store->getWebsiteId();
+        if ($websiteId <= 0) {
+            return null;
+        }
+
+        $customerGroupId = $parent->getCustomerGroupId();
+        if ($customerGroupId === null) {
+            /** @var Mage_Customer_Helper_Data $customerHelper */
+            $customerHelper = Mage::helper('customer');
+            $customerGroupId = (int) $customerHelper->getCurrentGroupId();
+        }
+
+        $connection = Mage::getSingleton('core/resource')->getConnection('core_read');
+        if (!$connection instanceof \Maho\Db\Adapter\AdapterInterface) {
+            throw new \RuntimeException('Database connection not available: core_read');
+        }
+
+        $date = Mage::app()->getLocale()
+            ->utcToStore($store)
+            ->format(Mage_Core_Model_Locale::DATE_FORMAT);
+        $select = $connection->select()
+            ->from(
+                Mage::getSingleton('core/resource')->getTableName('catalogrule/rule_product_price'),
+                ['rule_price', 'earliest_end_date'],
+            )
+            ->where('rule_date = ?', $date)
+            ->where('website_id = ?', $websiteId)
+            ->where('customer_group_id = ?', (int) $customerGroupId)
+            ->where('product_id = ?', $parentId)
+            ->limit(1);
+        $row = $connection->fetchRow($select);
+        if (!is_array($row) || !array_key_exists('rule_price', $row) || $row['rule_price'] === null) {
+            return null;
+        }
+
+        $endDate = $row['earliest_end_date'] ?? null;
+        $endDate = is_string($endDate) && $endDate !== '' && !str_starts_with($endDate, '0000')
+            ? substr($endDate, 0, 10)
+            : null;
+
+        return [
+            'price' => (float) $row['rule_price'],
+            'end_date' => $endDate,
+        ];
+    }
+
+    /**
+     * Effective final price of the child for the parent, including the parent catalog price rules.
+     */
+    public function getEffectiveChildFinalPrice(
+        Mage_Catalog_Model_Product $parent,
+        Mage_Catalog_Model_Product $child,
+        ?float $qty = null,
+    ): float {
+        $finalPrice = $this->calculateRawChildFinalPrice($parent, $child, $qty);
+        $finalPrice = $this->applyParentCatalogRule($parent, $finalPrice, $qty);
+
+        return max(0.0, $finalPrice);
+    }
+
+    private function calculateRawChildFinalPrice(
+        Mage_Catalog_Model_Product $parent,
+        Mage_Catalog_Model_Product $child,
+        ?float $qty,
+    ): float {
+        $this->prepareChild($parent, $child);
+        $child->setFinalPrice(null);
+
+        return (float) $child->getFinalPrice($qty);
+    }
+
+    private function applyParentCatalogRule(
+        Mage_Catalog_Model_Product $parent,
+        float $childFinal,
+        ?float $qty = null,
+        ?Mage_Catalog_Model_Product $target = null,
+    ): float {
+        $pricedProduct = $target ?? clone $parent;
+        $pricedProduct->setFinalPrice($childFinal);
+        Mage::dispatchEvent('catalog_product_get_final_price', [
+            'product' => $pricedProduct,
+            'qty' => $qty,
+        ]);
+        $final = $pricedProduct->getData('final_price');
+
+        return $final === null ? $childFinal : (float) $final;
+    }
+
+    /**
      * @return ChildPrice
      */
     private function calculateChildPrice(
@@ -328,11 +480,12 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         Mage_Catalog_Model_Product $child,
         ?float $qty,
     ): array {
-        $this->prepareChild($parent, $child);
-        $child->setFinalPrice(null);
+        $rawFinal = $this->calculateRawChildFinalPrice($parent, $child, $qty);
+        $final = max(0.0, $this->applyParentCatalogRule($parent, $rawFinal, $qty));
         return [
-            'final' => (float) $child->getFinalPrice($qty),
+            'final' => $final,
             'regular' => (float) ($child->getPrice() ?? 0.0),
+            'raw_final' => max(0.0, $rawFinal),
         ];
     }
 

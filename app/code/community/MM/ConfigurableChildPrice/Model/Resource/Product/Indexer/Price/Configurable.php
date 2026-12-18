@@ -261,12 +261,19 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                     . ' AND os.customer_group_id = ci.customer_group_id AND os.website_id = ci.website_id',
                 [],
             )
+            ->join(
+                ['wd' => $this->_getWebsiteDateTable()],
+                'wd.website_id = ci.website_id',
+                [],
+            );
+        $basePrice = $this->_getChildBasePriceExpression($select, 'l.parent_id', 'wd.website_date');
+        $select
             ->columns([
                 'parent_id' => 'l.parent_id',
                 'customer_group_id' => 'ci.customer_group_id',
                 'website_id' => 'ci.website_id',
                 'max_price' => new Maho\Db\Expr(
-                    'MAX(ci.final_price + '
+                    'MAX(' . $basePrice . ' + '
                     . $write->getIfNullSql('ov.max_price', 0) . ' + '
                     . $write->getIfNullSql('os.max_price', 0) . ')',
                 ),
@@ -357,7 +364,8 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             'otps.price',
             $write->getRoundSql('otpd.price * cwd.rate', 4),
         );
-        $maxPriceRound = $write->getRoundSql("ci.final_price * {$optPriceValue} / 100.0", 4);
+        $basePrice = $this->_getChildBasePriceExpression($perOption, 'l.parent_id', 'cwd.website_date');
+        $maxPriceRound = $write->getRoundSql("{$basePrice} * {$optPriceValue} / 100.0", 4);
         $maxPriceExpr = $write->getCheckSql("{$optPriceType} = 'fixed'", $optFixedValue, $maxPriceRound);
         $perOption->columns([
             'max_price' => $write->getCheckSql(
@@ -441,13 +449,39 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             'ops.price',
             $write->getRoundSql('opd.price * cwd.rate', 4),
         );
-        $maxPriceRound = $write->getRoundSql("ci.final_price * {$optPriceValue} / 100.0", 4);
+        $basePrice = $this->_getChildBasePriceExpression($select, 'l.parent_id', 'cwd.website_date');
+        $maxPriceRound = $write->getRoundSql("{$basePrice} * {$optPriceValue} / 100.0", 4);
         $maxPriceExpr = $write->getCheckSql("{$optPriceType} = 'fixed'", $optFixedValue, $maxPriceRound);
         $select->columns([
             'max_price' => new Maho\Db\Expr("SUM($maxPriceExpr)"),
         ]);
 
         return $select;
+    }
+
+    /**
+     * Join the parent catalog rule price for the selected website date and return the child base price expression.
+     */
+    private function _getChildBasePriceExpression(
+        Maho\Db\Select $select,
+        string $parentExpression,
+        string $websiteDateExpression,
+    ): string {
+        $write = $this->getWriteAdapter();
+        $select->joinLeft(
+            ['rp' => $this->getTable('catalogrule/rule_product_price')],
+            "rp.product_id = {$parentExpression}"
+                . ' AND rp.website_id = ci.website_id'
+                . ' AND rp.customer_group_id = ci.customer_group_id'
+                . " AND rp.rule_date = {$websiteDateExpression}",
+            [],
+        );
+
+        return (string) $write->getCheckSql(
+            'rp.rule_price IS NOT NULL AND rp.rule_price < ci.final_price',
+            'rp.rule_price',
+            'ci.final_price',
+        );
     }
 
     /**

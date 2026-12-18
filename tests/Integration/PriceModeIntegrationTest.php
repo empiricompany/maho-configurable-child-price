@@ -24,8 +24,26 @@ final class PriceModeIntegrationTest extends MahoTestCase
     /** @var list<int> */
     private array $productIds = [];
 
+    /** @var list<string> */
+    private array $attributeCodes = [];
+
+    /** @var list<int> */
+    private array $websiteIds = [];
+
+    /** @var list<int> */
+    private array $storeGroupIds = [];
+
+    /** @var list<int> */
+    private array $storeIds = [];
+
     protected function tearDown(): void
     {
+        if ($this->productIds !== []) {
+            $this->adapter()->delete(
+                $this->table('catalogrule/rule_product_price'),
+                ['product_id IN (?)' => $this->productIds],
+            );
+        }
         foreach ($this->productIds as $productId) {
             $product = Mage::getModel('catalog/product')->setStoreId(0)->load($productId);
             if ($product->getId()) {
@@ -33,6 +51,28 @@ final class PriceModeIntegrationTest extends MahoTestCase
             }
         }
         $this->productIds = [];
+
+        foreach (array_reverse($this->storeIds) as $storeId) {
+            $this->adapter()->delete($this->table('core/store'), ['store_id = ?' => $storeId]);
+        }
+        $this->storeIds = [];
+        foreach (array_reverse($this->storeGroupIds) as $storeGroupId) {
+            $this->adapter()->delete($this->table('core/store_group'), ['group_id = ?' => $storeGroupId]);
+        }
+        $this->storeGroupIds = [];
+        foreach (array_reverse($this->websiteIds) as $websiteId) {
+            $this->adapter()->delete($this->table('core/website'), ['website_id = ?' => $websiteId]);
+        }
+        $this->websiteIds = [];
+
+        if ($this->attributeCodes !== []) {
+            $setup = Mage::getResourceModel('catalog/setup', 'catalog_setup');
+            foreach (array_reverse($this->attributeCodes) as $attributeCode) {
+                $setup->removeAttribute(Product::ENTITY, $attributeCode);
+            }
+            Mage::getSingleton('eav/config')->clear();
+            $this->attributeCodes = [];
+        }
 
         parent::tearDown();
     }
@@ -109,6 +149,80 @@ final class PriceModeIntegrationTest extends MahoTestCase
 
         self::assertMatchesRegularExpression('/(?<!\d)20[.,]00/u', $html);
         self::assertDoesNotMatchRegularExpression('/(?<!\d)10[.,]00/u', $html);
+    }
+
+    public function testStorefrontRejectsDisabledSelectedChildButQuoteLineKeepsItsPrice(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $childBId = (int) $fixture['child_b_id'];
+
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([$childBId], ['status' => Status::STATUS_DISABLED], 0);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $parent->addCustomOption('simple_product', (string) $childBId);
+        $priceModel = Mage::helper('configurablechildprice')->getConfigurablePriceModel($parent);
+
+        self::assertNull($priceModel->getSelectedChild($parent));
+        self::assertEqualsWithDelta(10.0, $priceModel->getFinalPrice(1.0, $parent), 0.0001);
+        self::assertArrayNotHasKey($childBId, $priceModel->getChildPrices($parent));
+        self::assertArrayNotHasKey($childBId, $priceModel->getVariantPriceMap($parent));
+
+        $quoteParent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $quoteParent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $quoteOption = Mage::getModel('sales/quote_item_option')
+            ->setCode('simple_product')
+            ->setValue((string) $childBId);
+        $quoteParent->setCustomOptions(['simple_product' => $quoteOption]);
+        self::assertEqualsWithDelta(20.0, $priceModel->getFinalPrice(1.0, $quoteParent), 0.0001);
+    }
+
+    public function testStorefrontRejectsSelectedChildNotAssignedToParentWebsite(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $childAId = (int) $fixture['child_a_id'];
+
+        $this->adapter()->delete(
+            $this->table('catalog/product_website'),
+            ['product_id = ?' => $childAId, 'website_id = ?' => 1],
+        );
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $parent->addCustomOption('simple_product', (string) $childAId);
+        $priceModel = Mage::helper('configurablechildprice')->getConfigurablePriceModel($parent);
+
+        self::assertNull($priceModel->getSelectedChild($parent));
+        self::assertEqualsWithDelta(20.0, $priceModel->getFinalPrice(1.0, $parent), 0.0001);
+        self::assertArrayNotHasKey($childAId, $priceModel->getChildPrices($parent));
+        self::assertArrayNotHasKey($childAId, $priceModel->getVariantPriceMap($parent));
+    }
+
+    public function testStorefrontRejectsSelectedChildWithRequiredOptions(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $childBId = (int) $fixture['child_b_id'];
+
+        $this->adapter()->update(
+            $this->table('catalog/product'),
+            ['required_options' => 1],
+            ['entity_id = ?' => $childBId],
+        );
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $parent->addCustomOption('simple_product', (string) $childBId);
+        $priceModel = Mage::helper('configurablechildprice')->getConfigurablePriceModel($parent);
+
+        self::assertNull($priceModel->getSelectedChild($parent));
+        self::assertEqualsWithDelta(10.0, $priceModel->getFinalPrice(1.0, $parent), 0.0001);
+        self::assertArrayNotHasKey($childBId, $priceModel->getChildPrices($parent));
+        self::assertArrayNotHasKey($childBId, $priceModel->getVariantPriceMap($parent));
     }
 
     public function testListingSwatchConfigUsesCheapestChildOldPrice(): void
@@ -249,6 +363,39 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $qtyBlock = Mage::app()->getLayout()->createBlock('cataloginventory/qtyincrements');
         self::assertStringContainsString('configurablechildprice-qty-increments', $qtyBlock->toHtml());
         Mage::unregister('current_product');
+    }
+
+    public function testQuoteLineKeepsDisabledChildQtyIncrements(): void
+    {
+        $fixture = $this->createFixture([
+            'child_a_qty_increments' => 2,
+            'parent_qty_increments' => 3,
+        ]);
+        $parentId = (int) $fixture['parent_id'];
+        $childAId = (int) $fixture['child_a_id'];
+
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([$childAId], ['status' => Status::STATUS_DISABLED], 0);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $parent->addCustomOption('simple_product', (string) $childAId);
+        $storefrontStockItem = Mage::getModel('cataloginventory/stock_item')->loadByProduct($parent);
+        self::assertInstanceOf(\Mage_CatalogInventory_Model_Stock_Item::class, $storefrontStockItem);
+        $storefrontStockItem->setProduct($parent);
+        self::assertFalse($storefrontStockItem->getQtyIncrements());
+
+        $quoteParent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $quoteParent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $quoteOption = Mage::getModel('sales/quote_item_option')
+            ->setCode('simple_product')
+            ->setValue((string) $childAId);
+        $quoteParent->setCustomOptions(['simple_product' => $quoteOption]);
+        $quoteStockItem = Mage::getModel('cataloginventory/stock_item')->loadByProduct($quoteParent);
+        self::assertInstanceOf(\Mage_CatalogInventory_Model_Stock_Item::class, $quoteStockItem);
+        $quoteStockItem->setProduct($quoteParent);
+        self::assertEqualsWithDelta(2.0, (float) $quoteStockItem->getQtyIncrements(), 0.0001);
     }
 
     public function testParentPriceMirrorWritesFromChildPricesAndClearsSpecialPrice(): void
@@ -614,6 +761,375 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertGreaterThanOrEqual(2, substr_count($markdown, '| ' . $price . ' |'));
     }
 
+    public function testParentCatalogRuleAppliesToChildPriceSurfacesAndMirror(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $this->addParentCatalogRule($parentId, 8.0);
+        $this->loadRuleEventAreas();
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $priceModel = Mage::helper('configurablechildprice')->getConfigurablePriceModel($parent);
+
+        $childPrices = $priceModel->getChildPrices($parent);
+        self::assertEqualsWithDelta(8.0, (float) $childPrices[$fixture['child_a_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $childPrices[$fixture['child_b_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $childPrices[$fixture['child_a_id']]['regular'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $childPrices[$fixture['child_b_id']]['regular'], 0.0001);
+
+        $from = $priceModel->getFromPrice($parent);
+        self::assertIsArray($from);
+        self::assertEqualsWithDelta(8.0, (float) $from['final'], 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $from['regular'], 0.0001);
+
+        $variantPrices = $priceModel->getVariantPriceMap($parent);
+        self::assertEqualsWithDelta(8.0, (float) $variantPrices[$fixture['child_a_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $variantPrices[$fixture['child_b_id']]['final'], 0.0001);
+
+        $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
+        self::assertNotNull($childB);
+        self::assertEqualsWithDelta(8.0, $priceModel->getEffectiveChildFinalPrice($parent, $childB), 0.0001);
+        self::assertEqualsWithDelta(8.0, $priceModel->getChildFinalPrice($parent, null, $childB, null), 0.0001);
+
+        $parent->addCustomOption('simple_product', (string) $fixture['child_b_id']);
+        $parent->setFinalPrice(null);
+        self::assertEqualsWithDelta(8.0, (float) $parent->getFinalPrice(), 0.0001);
+
+        $mirror = new \MM_ConfigurableChildPrice_Model_ParentPriceMirror();
+        $mirror->syncParents([$parentId]);
+        $mirroredParent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEqualsWithDelta(10.0, (float) $mirroredParent->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $mirroredParent->getData('special_price'), 0.0001);
+    }
+
+    public function testParentCatalogRuleAppliesToFrontendConfigAndStructuredData(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $this->addParentCatalogRule($parentId, 8.0);
+        $this->loadRuleEventAreas();
+
+        Mage::app()->setCurrentStore(1);
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+
+        $block = Mage::app()->getLayout()->createBlock('catalog/product_view_type_configurable');
+        $block->setProduct($parent);
+        $config = Mage::helper('core')->jsonDecode($block->getJsonConfig());
+        self::assertIsArray($config);
+        self::assertEqualsWithDelta(8.0, (float) $config['childPrices'][$fixture['child_a_id']]['price'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $config['childPrices'][$fixture['child_b_id']]['price'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $config['fromPrice']['price'], 0.0001);
+
+        $structuredBlock = Mage::app()->getLayout()->createBlock('structureddata/jsonld_product');
+        $structuredBlock->setProduct($parent);
+        $groupData = (new \ReflectionMethod($structuredBlock, '_getProductGroupData'))->invoke($structuredBlock, $parent);
+        self::assertIsArray($groupData);
+        $expectedPrice = Mage::helper('structureddata')->formatPrice(
+            Mage::helper('structureddata')->getDisplayPrice($parent, 8.0),
+        );
+        self::assertNotEmpty($groupData['hasVariant']);
+        foreach ($groupData['hasVariant'] as $variant) {
+            self::assertSame($expectedPrice, $variant['offers']['price']);
+        }
+    }
+
+    public function testParentCatalogRuleAppliesToIndexedCustomOptionMaximum(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $this->addParentCatalogRule($parentId, 8.301);
+        $this->loadRuleEventAreas();
+        $priceIndexer = Mage::getResourceSingleton('catalog/product_indexer_price');
+
+        foreach (['partial', 'full'] as $mode) {
+            if ($mode === 'partial') {
+                $this->addParentCatalogRule($parentId, 8.301);
+                $priceIndexer->reindexProductIds([$parentId]);
+            } else {
+                $priceIndexer->reindexAll();
+            }
+            $row = $this->adapter()->fetchRow(
+                $this->adapter()->select()
+                    ->from($this->table('catalog/product_index_price'))
+                    ->where('entity_id = ?', $parentId)
+                    ->where('website_id = ?', 1)
+                    ->where('customer_group_id = ?', CustomerGroup::NOT_LOGGED_IN_ID),
+            );
+            self::assertIsArray($row, $mode);
+            // Child final 8.301 capped by the parent rule, + fixed 2 + 10% of 8.301.
+            $expectedMax = 8.301 + 2.0 + round(8.301 * 0.10, 4);
+            self::assertEqualsWithDelta(10.0, (float) $row['price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(8.301, (float) $row['final_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(8.301, (float) $row['min_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta($expectedMax, (float) $row['max_price'], 0.0001, $mode);
+        }
+    }
+
+    public function testParentCatalogRuleAppliesToFeedManagerAndContentNegotiation(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $this->addParentCatalogRule($parentId, 8.0);
+        $this->loadRuleEventAreas();
+
+        $feed = Mage::getModel('feedmanager/feed')->setPlatform('google')->setStoreId(1)->setTaxMode('excl');
+        $mapper = new \MM_ConfigurableChildPrice_Model_FeedManager_Mapper($feed);
+        $mapper->setExtractGallery(false);
+        $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
+        $rowB = $mapper->extractProductData($childB);
+        self::assertEqualsWithDelta(8.0, (float) $rowB['final_price'], 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $rowB['price'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $rowB['regular_price'], 0.0001);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        Mage::register('current_product', $parent);
+        Mage::register('product', $parent);
+        try {
+            $markdown = (string) Mage::getModel('contentnegotiation/renderer_product')->render();
+        } finally {
+            Mage::unregister('current_product');
+            Mage::unregister('product');
+        }
+        $price = $this->markdownFormattedPrice(8.0);
+        self::assertStringContainsString('| ' . $childB->getSku() . ' | ' . $price . ' |', $markdown);
+        $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+        self::assertStringContainsString('| ' . $childA->getSku() . ' | ' . $price . ' |', $markdown);
+    }
+
+    public function testJsonLdVariantValidityUsesParentCatalogRuleEndDateWhenRuleWins(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $this->addParentCatalogRule($parentId, 8.0, '2026-12-31');
+        $this->loadRuleEventAreas();
+
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes(
+            [(int) $fixture['child_a_id']],
+            ['special_price' => 9.0, 'special_to_date' => '2027-12-31'],
+            0,
+        );
+        $resource->updateAttributes(
+            [(int) $fixture['child_b_id']],
+            ['special_price' => 7.0, 'special_to_date' => '2027-12-31'],
+            0,
+        );
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $block = Mage::app()->getLayout()->createBlock('structureddata/jsonld_product');
+        $block->setProduct($parent);
+        $groupData = (new \ReflectionMethod($block, '_getProductGroupData'))->invoke($block, $parent);
+        self::assertNotEmpty($groupData['hasVariant']);
+
+        $variantsBySku = [];
+        foreach ($groupData['hasVariant'] as $variant) {
+            $variantsBySku[(string) $variant['sku']] = $variant;
+        }
+        $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+        $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
+
+        // Child A's special ends after the parent rule: the rule is the effective price,
+        // so its end date is the validity of the advertised price.
+        self::assertSame(
+            '2026-12-31',
+            $variantsBySku[(string) $childA->getSku()]['offers']['priceValidUntil'],
+        );
+        // Child B's special is lower than the parent rule, so its own validity applies.
+        self::assertSame(
+            '2027-12-31',
+            $variantsBySku[(string) $childB->getSku()]['offers']['priceValidUntil'],
+        );
+
+        // A parent rule without an end date falls back to the standard validity window.
+        $this->addParentCatalogRule($parentId, 8.0);
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $block = Mage::app()->getLayout()->createBlock('structureddata/jsonld_product');
+        $block->setProduct($parent);
+        $groupData = (new \ReflectionMethod($block, '_getProductGroupData'))->invoke($block, $parent);
+        $fallbackValidUntil = Mage::app()->getLocale()
+            ->utcToStore(1)
+            ->modify('+30 days')
+            ->format(\Mage_Core_Model_Locale::DATE_FORMAT);
+        foreach ($groupData['hasVariant'] as $variant) {
+            if ((string) $variant['sku'] === (string) $childA->getSku()) {
+                self::assertSame($fallbackValidUntil, $variant['offers']['priceValidUntil']);
+                return;
+            }
+        }
+        self::fail('Child A variant was not found in the structured data.');
+    }
+
+    public function testJsonLdUsesParentTaxClassInChildPriceMode(): void
+    {
+        $fixture = $this->createFixture();
+        $store = Mage::app()->getStore(1);
+        $config = [
+            'tax/calculation/price_includes_tax' => '1',
+            'tax/calculation/based_on' => 'origin',
+            'tax/calculation/cross_border_trade_enabled' => '0',
+            'tax/display/type' => (string) \Mage_Tax_Model_Config::DISPLAY_TYPE_EXCLUDING_TAX,
+            'shipping/origin/country_id' => 'US',
+            'shipping/origin/region_id' => '0',
+            'shipping/origin/postcode' => '*',
+            'tax/weee/enable' => '0',
+            'sales/msrp/enabled' => '0',
+        ];
+        $original = [];
+        foreach ($config as $path => $value) {
+            $original[$path] = $store->getConfig($path);
+            $store->setConfig($path, $value);
+        }
+
+        $suffix = bin2hex(random_bytes(4));
+        $ruleIds = [];
+        $rateIds = [];
+        $classIds = [];
+        $taxedProductIds = [
+            (int) $fixture['parent_id'],
+            (int) $fixture['child_a_id'],
+            (int) $fixture['child_b_id'],
+        ];
+
+        try {
+            $guestClassId = (int) Mage::getModel('customer/group')->getTaxClassId(CustomerGroup::NOT_LOGGED_IN_ID);
+            $parentTaxClass = Mage::getModel('tax/class')
+                ->setClassName('CCP Parent Tax ' . $suffix)
+                ->setClassType(\Mage_Tax_Model_Class::TAX_CLASS_TYPE_PRODUCT)
+                ->save();
+            $parentTaxClassId = (int) $parentTaxClass->getId();
+            if ($parentTaxClassId > 0) {
+                $classIds[] = $parentTaxClassId;
+            }
+            $childTaxClass = Mage::getModel('tax/class')
+                ->setClassName('CCP Child Tax ' . $suffix)
+                ->setClassType(\Mage_Tax_Model_Class::TAX_CLASS_TYPE_PRODUCT)
+                ->save();
+            $childTaxClassId = (int) $childTaxClass->getId();
+            if ($childTaxClassId > 0) {
+                $classIds[] = $childTaxClassId;
+            }
+            foreach ([[$parentTaxClass, 10], [$childTaxClass, 20]] as [$taxClass, $rateValue]) {
+                $rate = Mage::getModel('tax/calculation_rate')
+                    ->setCode('CCP Tax Rate ' . $suffix . ' ' . $rateValue)
+                    ->setTaxCountryId('US')
+                    ->setTaxRegionId(0)
+                    ->setTaxPostcode('*')
+                    ->setRate($rateValue)
+                    ->save();
+                $rateId = (int) $rate->getId();
+                if ($rateId > 0) {
+                    $rateIds[] = $rateId;
+                }
+                $rule = Mage::getModel('tax/calculation_rule')
+                    ->setCode('CCP Tax Rule ' . $suffix . ' ' . $rateValue)
+                    ->setPriority(0)
+                    ->setPosition(0)
+                    ->setTaxRate([$rateId])
+                    ->setTaxCustomerClass([$guestClassId])
+                    ->setTaxProductClass([(int) $taxClass->getId()])
+                    ->save();
+                $ruleId = (int) $rule->getId();
+                if ($ruleId > 0) {
+                    $ruleIds[] = $ruleId;
+                }
+            }
+
+            $resource = Mage::getResourceSingleton('catalog/product_action');
+            self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+            $resource->updateAttributes([(int) $fixture['parent_id']], [
+                'tax_class_id' => $parentTaxClassId,
+            ], 0);
+            $resource->updateAttributes([(int) $fixture['child_a_id'], (int) $fixture['child_b_id']], [
+                'tax_class_id' => $childTaxClassId,
+            ], 0);
+
+            $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+            $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+            $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+            $structuredHelper = Mage::helper('structureddata');
+            $parentDisplayA = $structuredHelper->getDisplayPrice($parent, 10.0);
+            $parentDisplayB = $structuredHelper->getDisplayPrice($parent, 20.0);
+            $childTaxPrice = $structuredHelper->formatPrice($structuredHelper->getDisplayPrice($childA, 10.0));
+            self::assertNotSame($structuredHelper->formatPrice($parentDisplayA), $childTaxPrice);
+
+            $block = Mage::app()->getLayout()->createBlock('structureddata/jsonld_product');
+            $block->setProduct($parent);
+            $groupData = (new \ReflectionMethod($block, '_getProductGroupData'))->invoke($block, $parent);
+            self::assertNotEmpty($groupData['hasVariant']);
+            $offersBySku = [];
+            foreach ($groupData['hasVariant'] as $variant) {
+                $offersBySku[(string) $variant['sku']] = $variant['offers']['price'];
+            }
+            $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+            $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
+            self::assertSame($structuredHelper->formatPrice($parentDisplayA), $offersBySku[(string) $childA->getSku()]);
+            self::assertSame($structuredHelper->formatPrice($parentDisplayB), $offersBySku[(string) $childB->getSku()]);
+            $prices = (new \ReflectionMethod($block, '_collectPrices'))->invoke($block, $parent);
+            self::assertEqualsCanonicalizing([$parentDisplayA, $parentDisplayB], $prices);
+            self::assertNotContains($structuredHelper->getDisplayPrice($childA, 10.0), $prices);
+        } finally {
+            try {
+                $resource = Mage::getResourceSingleton('catalog/product_action');
+                if ($resource instanceof \Mage_Catalog_Model_Resource_Product_Action) {
+                    $resource->updateAttributes($taxedProductIds, ['tax_class_id' => 0], 0);
+                }
+            } finally {
+                try {
+                    foreach (array_reverse($ruleIds) as $ruleId) {
+                        Mage::getModel('tax/calculation_rule')->load($ruleId)->delete();
+                    }
+                    foreach (array_reverse($rateIds) as $rateId) {
+                        Mage::getModel('tax/calculation_rate')->load($rateId)->delete();
+                    }
+                    foreach (array_reverse($classIds) as $classId) {
+                        Mage::getModel('tax/class')->load($classId)->delete();
+                    }
+                } finally {
+                    foreach ($original as $path => $value) {
+                        $store->setConfig($path, $value);
+                    }
+                }
+            }
+        }
+    }
+
+    private function loadRuleEventAreas(): void
+    {
+        Mage::app()->loadAreaPart(
+            \Mage_Core_Model_App_Area::AREA_FRONTEND,
+            \Mage_Core_Model_App_Area::PART_EVENTS,
+        );
+        Mage::app()->loadAreaPart(
+            \Mage_Core_Model_App_Area::AREA_ADMINHTML,
+            \Mage_Core_Model_App_Area::PART_EVENTS,
+        );
+    }
+
+    private function addParentCatalogRule(int $parentId, float $rulePrice, ?string $endDate = null): void
+    {
+        $date = Mage::app()->getLocale()->formatDateForDb(
+            Mage::app()->getLocale()->utcToStore(1),
+            withTime: false,
+        );
+        $this->adapter()->insertOnDuplicate(
+            $this->table('catalogrule/rule_product_price'),
+            [
+                'rule_date' => $date,
+                'customer_group_id' => CustomerGroup::NOT_LOGGED_IN_ID,
+                'product_id' => $parentId,
+                'rule_price' => $rulePrice,
+                'website_id' => 1,
+                'earliest_end_date' => $endDate,
+            ],
+            ['rule_price', 'earliest_end_date'],
+        );
+    }
+
     /**
      * @param array{
      *     out_of_stock_child?: bool,
@@ -641,6 +1157,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $websiteId = 1;
         $withOutOfStockChild = (bool) ($options['out_of_stock_child'] ?? false);
         $attributeCode = 'ccp_test_color_' . substr(uniqid(), -8);
+        $this->attributeCodes[] = $attributeCode;
         $attributeValues = $withOutOfStockChild ? ['A', 'B', 'C'] : ['A', 'B'];
         Mage::getResourceModel('catalog/setup', 'catalog_setup')->addAttribute(Product::ENTITY, $attributeCode, [
             'type' => 'int',
@@ -712,6 +1229,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
         )
             ->setData($attributeCode, $valueA)
             ->save();
+        $this->productIds[] = (int) $childA->getId();
         $childB = $newProduct(
             ProductType::TYPE_SIMPLE,
             20.0,
@@ -720,7 +1238,6 @@ final class PriceModeIntegrationTest extends MahoTestCase
         )
             ->setData($attributeCode, $valueB)
             ->save();
-        $this->productIds[] = (int) $childA->getId();
         $this->productIds[] = (int) $childB->getId();
 
         $childIds = [$childA->getId() => [], $childB->getId() => []];
@@ -849,11 +1366,13 @@ final class PriceModeIntegrationTest extends MahoTestCase
             ->setName('CCP Mirror Website')
             ->setSortOrder(99)
             ->save();
+        $this->websiteIds[] = (int) $website->getId();
         $group = Mage::getModel('core/store_group')
             ->setWebsiteId((int) $website->getId())
             ->setName('CCP Mirror Group')
             ->setRootCategoryId((int) Mage::app()->getStore(1)->getRootCategoryId())
             ->save();
+        $this->storeGroupIds[] = (int) $group->getId();
         $store = Mage::getModel('core/store')
             ->setCode($code)
             ->setWebsiteId((int) $website->getId())
@@ -862,6 +1381,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
             ->setIsActive(true)
             ->setSortOrder(99)
             ->save();
+        $this->storeIds[] = (int) $store->getId();
         $website->setDefaultGroupId((int) $group->getId())->save();
         $group->setDefaultStoreId((int) $store->getId())->save();
         Mage::app()->setIsSingleStoreModeAllowed(false);

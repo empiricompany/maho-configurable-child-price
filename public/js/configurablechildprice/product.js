@@ -274,7 +274,7 @@
             ? parseFloat(selection.entry.qtyIncrements)
             : NaN;
 
-        if (!Number.isFinite(increments) || increments <= 1) {
+        if (!Number.isFinite(increments) || increments <= 0) {
             const restoredQty = formatQtyNumber(preferredQty ?? fallbackQty);
             inputs.forEach((input) => {
                 input.removeAttribute('step');
@@ -357,6 +357,23 @@
         return Math.abs(amount).toFixed(2);
     };
 
+    const formatOptionPriceLabel = (entry, labels = {}) => {
+        const showBoth = typeof optionsPrice !== 'undefined' && optionsPrice && Boolean(optionsPrice.showBothPrices);
+        const showIncludeTax = typeof optionsPrice !== 'undefined' && optionsPrice && Boolean(optionsPrice.showIncludeTax);
+        const rawPercent = parseFloat(entry.priceValue);
+        const sign = Number.isFinite(rawPercent) && rawPercent < 0 ? '-' : '+';
+        const withSign = (amount) => `${sign}${formatOptionAmount(amount)}`;
+        if (showBoth) {
+            let text = withSign(entry.excludeTax);
+            if (parseFloat(entry.includeTax) !== parseFloat(entry.excludeTax)) {
+                const inclLabel = String(labels.inclTax || 'Incl. Tax').replace(/:\s*$/, '');
+                text += ` (${withSign(entry.includeTax)} ${inclLabel})`;
+            }
+            return text;
+        }
+        return withSign(showIncludeTax ? entry.includeTax : entry.excludeTax);
+    };
+
     const updatePriceNotice = (notice, entry) => {
         if (!notice) {
             return;
@@ -399,10 +416,18 @@
                 if (!element.options) {
                     continue;
                 }
+                const labels = window.spConfig?.config?.labels || {};
                 for (const option of element.options) {
-                    if (String(option.value) === String(valueId)) {
-                        option.setAttribute('price', String(entry.price));
+                    if (String(option.value) !== String(valueId)) {
+                        continue;
                     }
+                    option.setAttribute('price', String(entry.price));
+                    if (!option.dataset.configurableChildPriceTitle) {
+                        const text = option.textContent || '';
+                        const match = text.match(/^(.*)\s[+-][^()]*(?:\([^)]*\))?$/);
+                        option.dataset.configurableChildPriceTitle = match ? match[1] : text;
+                    }
+                    option.textContent = `${option.dataset.configurableChildPriceTitle} ${formatOptionPriceLabel(entry, labels)}`;
                 }
                 continue;
             }

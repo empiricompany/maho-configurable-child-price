@@ -57,26 +57,12 @@ class MM_ConfigurableChildPrice_Model_ContentNegotiation_Observer
                 if ($childId <= 0 || !isset($variantPrices[$childId])) {
                     continue;
                 }
-                $finalPrice = $this->applyParentCatalogRule($product, (float) $variantPrices[$childId]['final']);
-                $variants[$index]['price'] = max(0.0, $finalPrice);
+                $variants[$index]['price'] = max(0.0, (float) $variantPrices[$childId]['final']);
             }
 
             $transport->setData('variants', $variants);
         } catch (\Throwable $e) {
             Mage::logException($e);
         }
-    }
-
-    private function applyParentCatalogRule(Mage_Catalog_Model_Product $product, float $childFinal): float
-    {
-        $pricedProduct = clone $product;
-        $pricedProduct->setFinalPrice($childFinal);
-        Mage::dispatchEvent('catalog_product_get_final_price', [
-            'product' => $pricedProduct,
-            'qty' => null,
-        ]);
-        $final = $pricedProduct->getData('final_price');
-
-        return $final === null ? $childFinal : (float) $final;
     }
 }

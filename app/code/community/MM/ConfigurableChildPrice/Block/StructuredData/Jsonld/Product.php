@@ -35,6 +35,7 @@ class MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product extends Maho
         $currency = $structuredHelper->getCurrencyCode($product->getStoreId());
         $priceModel = $helper->getConfigurablePriceModel($product);
         $variantPrices = $priceModel->getVariantPriceMap($product);
+        $parentCatalogRule = $priceModel->getParentCatalogRuleData($product);
 
         $sharedOffer = $this->_getSharedOfferFields($product, $currency);
         $fallbackValidUntil = $structuredHelper->getFallbackPriceValidUntil($product->getStoreId());
@@ -45,8 +46,13 @@ class MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product extends Maho
             if (!isset($variantPrices[$childId])) {
                 continue;
             }
-            $childValidUntil = $this->_getPriceValidUntil($child);
-            $priceValidUntil = $childValidUntil !== '' ? $childValidUntil : $fallbackValidUntil;
+            $priceValidUntil = $this->getVariantPriceValidUntil(
+                $child,
+                (float) $variantPrices[$childId]['final'],
+                (float) $variantPrices[$childId]['raw_final'],
+                $parentCatalogRule,
+                $fallbackValidUntil,
+            );
             $variant = $this->_getVariantData(
                 $child,
                 $product,
@@ -111,22 +117,70 @@ class MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product extends Maho
             return [];
         }
 
-        $children = [];
-        foreach ($priceModel->getChildren($product) as $child) {
-            $children[(int) $child->getId()] = $child;
-        }
-
         $prices = [];
-        foreach ($variantPrices as $childId => $variantPrice) {
-            if (!isset($children[$childId])) {
-                continue;
-            }
+        foreach ($variantPrices as $variantPrice) {
             $childPrice = (float) $variantPrice['final'];
             if ($childPrice > 0) {
-                $prices[] = $structuredHelper->getDisplayPrice($children[$childId], $childPrice);
+                $prices[] = $structuredHelper->getDisplayPrice($product, $childPrice);
             }
         }
         return $prices;
+    }
+
+    /**
+     * @param array<int, string> $attributeCodes
+     * @param array<string, mixed> $sharedOffer
+     * @return array<string, mixed>
+     */
+    #[\Override]
+    protected function _getVariantData(
+        Mage_Catalog_Model_Product $child,
+        Mage_Catalog_Model_Product $parent,
+        array $attributeCodes,
+        array $sharedOffer,
+        float $price,
+        string $currency,
+        string $priceValidUntil,
+    ): array {
+        $variant = parent::_getVariantData($child, $parent, $attributeCodes, $sharedOffer, $price, $currency, $priceValidUntil);
+        if ($variant === []) {
+            return [];
+        }
+
+        /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
+        $helper = Mage::helper('configurablechildprice');
+        if ($helper->isChildPriceModeForProduct($parent)) {
+            /** @var Maho_StructuredData_Helper_Data $structuredHelper */
+            $structuredHelper = Mage::helper('structureddata');
+            $variant['offers']['price'] = $structuredHelper->formatPrice(
+                $structuredHelper->getDisplayPrice($parent, $price),
+            );
+        }
+
+        return $variant;
+    }
+
+    /**
+     * Validity of the advertised variant price, using the parent catalog rule end date when it wins.
+     *
+     * @param array{price: float, end_date: ?string}|null $parentCatalogRule
+     */
+    private function getVariantPriceValidUntil(
+        Mage_Catalog_Model_Product $child,
+        float $effectiveFinal,
+        float $rawFinal,
+        ?array $parentCatalogRule,
+        string $fallbackValidUntil,
+    ): string {
+        if ($parentCatalogRule !== null
+            && round($rawFinal, 4) > round($effectiveFinal, 4)
+            && abs(round($effectiveFinal, 4) - round($parentCatalogRule['price'], 4)) < 0.0001
+        ) {
+            return $parentCatalogRule['end_date'] ?? $fallbackValidUntil;
+        }
+
+        $childValidUntil = $this->_getPriceValidUntil($child);
+        return $childValidUntil !== '' ? $childValidUntil : $fallbackValidUntil;
     }
 
     /**

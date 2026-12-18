@@ -26,7 +26,8 @@ class MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item extends Mage_C
             return parent::getQtyIncrements();
         }
 
-        $child = $helper->getConfigurablePriceModel($product)->getSelectedChild($product);
+        $priceModel = $helper->getConfigurablePriceModel($product);
+        $child = $priceModel->getSelectedChild($product, !$priceModel->isQuoteItemProduct($product));
         if ($child === null) {
             return false;
         }

@@ -97,7 +97,7 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
     }
 
     /**
-     * @param array{final: float, regular: float} $childPrice
+     * @param array{final: float, regular: float, raw_final: float} $childPrice
      */
     protected function getChildTierPriceHtml(
         Mage_Catalog_Model_Product $child,

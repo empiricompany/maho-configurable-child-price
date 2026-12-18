@@ -21,24 +21,42 @@ SPDX-License-Identifier: OSL-3.0
   `getSku()` keeps the string return type while the backend duplicate saves the new configurable product before its SKU is assigned.
 - Price model rewrite `catalog/product_type_configurable_price` (`MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price`):
   `isChildPriceMode()`, `getSelectedChild()`, `getChildById()`, `getChildren()`, `isChildAvailable()`,
-  `getChildPrices()`, `getFromPrice()`, `getVariantPriceMap()`, `prepareChild()`, and `getFinalPrice()`.
-  `getFinalPrice()` uses the selected child final price, then dispatches `catalog_product_get_final_price`
-  on the parent and applies parent custom options. The selected child is loaded fresh by ID with the
+  `getChildPrices()`, `getFromPrice()`, `getVariantPriceMap()`, `prepareChild()`, `getFinalPrice()`,
+  `getChildFinalPrice()`, `getEffectiveChildFinalPrice()`, `getParentCatalogRuleData()`, and
+  `isQuoteItemProduct()`.
+  `getParentCatalogRuleData()` returns the active parent rule price and its `earliest_end_date`;
+  `getChildPrices()` and `getVariantPriceMap()` include the pre-rule `raw_final` alongside the
+  effective `final`.
+  `getEffectiveChildFinalPrice()` computes the child final price, then dispatches
+  `catalog_product_get_final_price` on a clone of the parent so parent catalog rules apply with `min`;
+  `getChildPrices()`, `getFromPrice()`, `getVariantPriceMap()` and the `getChildFinalPrice()` override
+  all return effective prices. `getFinalPrice()` uses the selected effective child price, applies parent
+  custom options, and dispatches the parent rule once without duplicating it in the no-selection branch.
+  The selected child is loaded fresh by ID with the
   parent store (so price, special, group and tier data are always available) and attached to the
-  `simple_product` quote item option when present. `getChildren()` and `getChildPrices()` accept an
-  available-only flag; `getFromPrice()` uses in-stock children first (falling back to all enabled
-  children only when none is in stock) so out-of-stock options do not set the displayed starting price.
+  `simple_product` quote item option when present. `getChildById()` and `getSelectedChild()` validate
+  storefront eligibility by default, matching `getChildren()`: the child must be enabled, have no
+  required options and belong to the parent store's website. `isQuoteItemProduct()` detects quote item
+  products carrying `Mage_Sales_Model_Quote_Item_Option` custom options; `getFinalPrice()` skips the
+  eligibility check only in that context, so an existing cart line keeps pricing its selected child if
+  the child is later disabled, unassigned or gains required options; storefront and wishlist paths
+  remain strict. `getChildren()` and `getChildPrices()` accept an available-only flag; `getFromPrice()`
+  uses in-stock children first (falling back to all enabled children only when none is in stock) so
+  out-of-stock options do not set the displayed starting price.
 - `cataloginventory/stock_item` rewrite (`MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item`):
   in child price mode on a configurable product, `getQtyIncrements()` resolves the increments of the
-  selected child (none when no child is selected), so the core cart validation on
-  `sales_quote_item_qty_set_after` enforces the child's increments instead of the parent's.
+  selected child using the same quote item context rule as `getFinalPrice()` (none when no child is
+  selected), so the core cart validation on `sales_quote_item_qty_set_after` enforces the child's
+  increments instead of the parent's, and existing quote lines keep the selected child's increments if
+  the child is later disabled, unassigned or gains required options.
 - Indexer rewrite `catalog/product_indexer_price_configurable`:
   child-mode parents are aggregated from the current index table: `price` (index list price) is the
   lowest child list price among the cheapest child final prices, `final_price` and `min_price` are the
   lowest child final price, `max_price` the highest child final price, and `tier_price` / `group_price`
   the lowest child values. Parent `prepare_catalog_product_price_index_table` runs again on child-mode
-  rows after aggregation so parent catalog rules apply with `min`. Parent-mode parents keep the core
-  configurable option delta branch.
+  rows after aggregation so parent catalog rules apply with `min`; custom option maximums also join the
+  active parent rule price so percentage options use the rule-capped child base. Parent-mode parents
+  keep the core configurable option delta branch.
   The module reuses the core temporary tables through
   `_getConfigurableOptionAggregateTable()` and `_getConfigurableOptionPriceTable()`.
 - `catalog/product_indexer_price` rewrite adds `catalog/configurablechildprice/enabled` to
@@ -98,13 +116,19 @@ SPDX-License-Identifier: OSL-3.0
     `step`, `min` and `data-qty-increments` attributes, adjusts an invalid quantity to a multiple, and
     shows the localized increments notice. It remembers the shopper's preferred quantity (typing in the
     quantity field) and restores it when switching to a child without increments, while keeping a typed
-    value that is already valid. It also updates existing sticky CTA quantity inputs. It wraps
+    value that is already valid, for any positive increment. It also recalculates percent custom-option
+    labels in select controls, including tax display variants, and updates existing sticky CTA quantity
+    inputs. It wraps
     `Product.ConfigurableSwatches.prototype.setStockStatus` to preserve the availability label markup
     (`.label` and `.value` spans) and update the value text between the localized in-stock and
     out-of-stock labels, since the core swatch script replaces the whole element text only on
     out-of-stock and then cannot restore the in-stock text.
   - `Helper/ConfigurableSwatches/ListPrice`: writes swatch price deltas relative to the cheapest child.
-  - `Block/StructuredData/Jsonld/Product`: uses child final prices for variant offers and valid dates.
+  - `Block/StructuredData/Jsonld/Product`: uses effective child final prices for variant offers and
+    aggregate prices, applies the parent tax class to variant offers and collected prices, and sets
+    variant `priceValidUntil` to the parent catalog rule end date when the rule is the effective price
+    (falling back to the standard 30-day date when the rule has no end date), otherwise to the child
+    special-price validity.
   - `Block/Checkout/Cart/Item/Renderer/Configurable`: in child price mode uses the image of the selected
     child product for the cart and minicart thumbnail, falling back to the parent image when the child
     has no image. Parent mode keeps the core `checkout/cart/configurable_product_image` setting.
