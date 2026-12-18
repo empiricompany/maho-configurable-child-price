@@ -12,7 +12,11 @@ SPDX-License-Identifier: OSL-3.0
                 <Mage_Catalog/>
                 <Mage_CatalogRule/>
                 <Mage_CatalogInventory/>
+                <Mage_ConfigurableSwatches/>
                 <Mage_Tax/>
+                <Maho_ContentNegotiation/>
+                <Maho_FeedManager/>
+                <Maho_StructuredData/>
             </depends>
         </MM_ConfigurableChildPrice>
     </modules>
