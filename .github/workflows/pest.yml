@@ -1,0 +1,29 @@
+name: Pest (SQLite)
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pest-sqlite:
+    name: Pest (SQLite, PHP 8.5)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+          extensions: pdo_sqlite, sqlite3, intl, mbstring, dom, xml, curl, gd, zip, soap, sodium
+          coverage: none
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress
+      - name: Run Pest with SQLite test store
+        run: php tests/pest-with-test-db.php

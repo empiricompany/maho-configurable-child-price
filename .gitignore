@@ -1,0 +1,10 @@
+/vendor/
+composer.lock
+.phpstan.cache/
+.php-cs-fixer.cache
+.phpunit.cache/
+/app/etc/local.xml
+/media/
+/var/
+.idea/
+.vscode/

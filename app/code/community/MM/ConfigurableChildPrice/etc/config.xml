@@ -1,0 +1,142 @@
+<?xml version="1.0"?>
+<!--
+SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
+SPDX-License-Identifier: OSL-3.0
+-->
+<config>
+    <modules>
+        <MM_ConfigurableChildPrice>
+            <version>1.0.0</version>
+        </MM_ConfigurableChildPrice>
+    </modules>
+
+    <global>
+        <services>
+            <configurablechildprice>
+                <class>MM_ConfigurableChildPrice_Service</class>
+            </configurablechildprice>
+        </services>
+        <docs>
+            <user>docs/user</user>
+            <developer>docs/developer</developer>
+        </docs>
+
+        <models>
+            <configurablechildprice>
+                <class>MM_ConfigurableChildPrice_Model</class>
+            </configurablechildprice>
+            <catalog>
+                <rewrite>
+                    <product_type_configurable>MM_ConfigurableChildPrice_Model_Product_Type_Configurable</product_type_configurable>
+                    <product_type_configurable_price>MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price</product_type_configurable_price>
+                    <product_indexer_price>MM_ConfigurableChildPrice_Model_Product_Indexer_Price</product_indexer_price>
+                </rewrite>
+            </catalog>
+            <catalog_resource>
+                <rewrite>
+                    <product_indexer_price_configurable>MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurable</product_indexer_price_configurable>
+                </rewrite>
+            </catalog_resource>
+            <cataloginventory>
+                <rewrite>
+                    <stock_item>MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item</stock_item>
+                </rewrite>
+            </cataloginventory>
+            <feedmanager>
+                <rewrite>
+                    <mapper>MM_ConfigurableChildPrice_Model_FeedManager_Mapper</mapper>
+                </rewrite>
+            </feedmanager>
+        </models>
+
+        <blocks>
+            <cataloginventory>
+                <rewrite>
+                    <qtyincrements>MM_ConfigurableChildPrice_Block_CatalogInventory_Qtyincrements</qtyincrements>
+                </rewrite>
+            </cataloginventory>
+            <catalog>
+                <rewrite>
+                    <product_view_type_configurable>MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable</product_view_type_configurable>
+                </rewrite>
+            </catalog>
+            <structureddata>
+                <rewrite>
+                    <jsonld_product>MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product</jsonld_product>
+                </rewrite>
+            </structureddata>
+            <configurablechildprice>
+                <class>MM_ConfigurableChildPrice_Block</class>
+            </configurablechildprice>
+        </blocks>
+
+        <helpers>
+            <configurablechildprice>
+                <class>MM_ConfigurableChildPrice_Helper</class>
+            </configurablechildprice>
+            <configurableswatches>
+                <rewrite>
+                    <list_price>MM_ConfigurableChildPrice_Helper_ConfigurableSwatches_ListPrice</list_price>
+                </rewrite>
+            </configurableswatches>
+        </helpers>
+
+        <resources>
+            <configurablechildprice_setup>
+                <setup>
+                    <module>MM_ConfigurableChildPrice</module>
+                    <class>Mage_Core_Model_Resource_Setup</class>
+                </setup>
+                <connection>
+                    <use>core_setup</use>
+                </connection>
+            </configurablechildprice_setup>
+        </resources>
+    </global>
+
+    <frontend>
+        <layout>
+            <updates>
+                <configurablechildprice module="MM_ConfigurableChildPrice">
+                    <file>configurablechildprice.xml</file>
+                </configurablechildprice>
+            </updates>
+        </layout>
+        <translate>
+            <modules>
+                <MM_ConfigurableChildPrice>
+                    <files>
+                        <default>MM_ConfigurableChildPrice.csv</default>
+                    </files>
+                </MM_ConfigurableChildPrice>
+            </modules>
+        </translate>
+    </frontend>
+
+    <adminhtml>
+        <layout>
+            <updates>
+                <configurablechildprice module="MM_ConfigurableChildPrice">
+                    <file>configurablechildprice.xml</file>
+                </configurablechildprice>
+            </updates>
+        </layout>
+        <translate>
+            <modules>
+                <MM_ConfigurableChildPrice>
+                    <files>
+                        <default>MM_ConfigurableChildPrice.csv</default>
+                    </files>
+                </MM_ConfigurableChildPrice>
+            </modules>
+        </translate>
+    </adminhtml>
+
+    <default>
+        <catalog>
+            <configurablechildprice>
+                <enabled>0</enabled>
+            </configurablechildprice>
+        </catalog>
+    </default>
+</config>

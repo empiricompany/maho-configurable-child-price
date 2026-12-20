@@ -1,0 +1,142 @@
+<?php
+
+/**
+ * SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
+ * SPDX-License-Identifier: OSL-3.0
+ * @package MM_ConfigurableChildPrice
+ */
+
+declare(strict_types=1);
+
+class MM_ConfigurableChildPrice_Helper_Data extends Mage_Core_Helper_Abstract
+{
+    public const string XML_PATH_ENABLED = 'catalog/configurablechildprice/enabled';
+    public const string ATTRIBUTE_CODE = 'configurable_child_price_mode';
+    public const int MODE_DEFAULT = 0;
+    public const int MODE_CHILD = 1;
+    public const int MODE_PARENT = 2;
+
+    /** @var array<int, int> */
+    private array $productModeCache = [];
+
+    public function isEnabled(?int $storeId = null): bool
+    {
+        return Mage::getStoreConfigFlag(self::XML_PATH_ENABLED, $storeId);
+    }
+
+    public function isChildPriceModeForProduct(
+        Mage_Catalog_Model_Product $product,
+        ?int $storeId = null,
+    ): bool {
+        $mode = $this->getProductMode($product);
+        if ($mode === self::MODE_CHILD) {
+            return true;
+        }
+        if ($mode === self::MODE_PARENT) {
+            return false;
+        }
+        return $this->isEnabled($storeId ?? $product->getStoreId());
+    }
+
+    public function isChildPriceModeForProductId(int $productId, ?int $storeId = null): bool
+    {
+        $mode = $this->getProductModeById($productId);
+        if ($mode === self::MODE_CHILD) {
+            return true;
+        }
+        if ($mode === self::MODE_PARENT) {
+            return false;
+        }
+        return $this->isEnabled($storeId);
+    }
+
+    public function getProductMode(Mage_Catalog_Model_Product $product): int
+    {
+        if ($product->hasData(self::ATTRIBUTE_CODE)) {
+            return $this->normalizeMode($product->getData(self::ATTRIBUTE_CODE));
+        }
+        $productId = (int) $product->getId();
+        if ($productId > 0) {
+            return $this->getProductModeById($productId);
+        }
+        return self::MODE_DEFAULT;
+    }
+
+    public function getProductModeById(int $productId): int
+    {
+        if ($productId <= 0) {
+            return self::MODE_DEFAULT;
+        }
+        if (array_key_exists($productId, $this->productModeCache)) {
+            return $this->productModeCache[$productId];
+        }
+
+        /** @var Mage_Catalog_Model_Resource_Product $resource */
+        $resource = Mage::getResourceSingleton('catalog/product');
+        $value = $resource->getAttributeRawValue($productId, self::ATTRIBUTE_CODE, 0);
+        if (is_array($value)) {
+            $value = null;
+        }
+
+        return $this->productModeCache[$productId] = $this->normalizeMode(
+            is_scalar($value) || $value === null ? $value : null,
+        );
+    }
+
+    public function clearProductModeCache(?int $productId = null): void
+    {
+        if ($productId === null) {
+            $this->productModeCache = [];
+            return;
+        }
+        unset($this->productModeCache[$productId]);
+    }
+
+    public function getReadConnection(): Maho\Db\Adapter\AdapterInterface
+    {
+        return $this->getConnection('core_read');
+    }
+
+    public function getWriteConnection(): Maho\Db\Adapter\AdapterInterface
+    {
+        return $this->getConnection('core_write');
+    }
+
+    private function getConnection(string $type): Maho\Db\Adapter\AdapterInterface
+    {
+        $connection = Mage::getSingleton('core/resource')->getConnection($type);
+        if (!$connection instanceof Maho\Db\Adapter\AdapterInterface) {
+            throw new \RuntimeException('Database connection not available: ' . $type);
+        }
+        return $connection;
+    }
+
+    /**
+     * Resolve the configurable price model, which this module rewrites.
+     */
+    public function getConfigurablePriceModel(
+        Mage_Catalog_Model_Product $product,
+    ): MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price {
+        $priceModel = $product->getPriceModel();
+        if ($priceModel instanceof MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price) {
+            return $priceModel;
+        }
+
+        $priceModel = Mage::getModel('catalog/product_type_configurable_price');
+        if (!$priceModel instanceof MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price) {
+            throw new \RuntimeException('The configurable price model rewrite is not active.');
+        }
+        return $priceModel;
+    }
+
+    private function normalizeMode(int|float|string|bool|null $value): int
+    {
+        if ($value === null || $value === '' || $value === false) {
+            return self::MODE_DEFAULT;
+        }
+        $mode = (int) $value;
+        return in_array($mode, [self::MODE_DEFAULT, self::MODE_CHILD, self::MODE_PARENT], true)
+            ? $mode
+            : self::MODE_DEFAULT;
+    }
+}

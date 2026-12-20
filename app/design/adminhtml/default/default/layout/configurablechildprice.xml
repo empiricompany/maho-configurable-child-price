@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!--
+SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
+SPDX-License-Identifier: OSL-3.0
+-->
+<layout version="0.1.0">
+    <adminhtml_catalog_product_new>
+        <reference name="head">
+            <action method="addJs"><name>configurablechildprice/admin-product.js</name></action>
+        </reference>
+        <reference name="content">
+            <block type="configurablechildprice/adminhtml_product_price_lock" name="configurablechildprice.product_price_lock_config" template="configurablechildprice/product-price-lock-config.phtml" before="product_edit"/>
+        </reference>
+    </adminhtml_catalog_product_new>
+    <adminhtml_catalog_product_edit>
+        <reference name="head">
+            <action method="addJs"><name>configurablechildprice/admin-product.js</name></action>
+        </reference>
+        <reference name="content">
+            <block type="configurablechildprice/adminhtml_product_price_lock" name="configurablechildprice.product_price_lock_config" template="configurablechildprice/product-price-lock-config.phtml" before="product_edit"/>
+        </reference>
+    </adminhtml_catalog_product_edit>
+</layout>
