@@ -24,6 +24,9 @@ final class PriceModeIntegrationTest extends MahoTestCase
     /** @var list<int> */
     private array $productIds = [];
 
+    /** @var list<int> */
+    private array $catalogRuleIds = [];
+
     /** @var list<string> */
     private array $attributeCodes = [];
 
@@ -38,6 +41,15 @@ final class PriceModeIntegrationTest extends MahoTestCase
 
     protected function tearDown(): void
     {
+        foreach (array_reverse($this->catalogRuleIds) as $ruleId) {
+            $rule = Mage::getModel('catalogrule/rule')->load($ruleId);
+            if ($rule->getId()) {
+                $rule->delete();
+            }
+        }
+        $this->catalogRuleIds = [];
+        \Mage_CatalogRule_Model_Rule::clearProductPriceRuleCache();
+
         if ($this->productIds !== []) {
             $this->adapter()->delete(
                 $this->table('catalogrule/rule_product_price'),
@@ -416,7 +428,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
     public function testParentPriceMirrorWritesFromChildPricesAndClearsSpecialPrice(): void
     {
         $fixture = $this->createFixture();
-        $mirror = new \MM_ConfigurableChildPrice_Model_ParentPriceMirror();
+        $mirror = new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror();
         $parentId = (int) $fixture['parent_id'];
         $childId = (int) $fixture['child_a_id'];
         $resource = Mage::getResourceSingleton('catalog/product_action');
@@ -447,7 +459,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
     public function testParentPriceMirrorUsesCheapestAvailableChildAndZeroesParentWithoutEnabledChildren(): void
     {
         $fixture = $this->createFixture(['out_of_stock_child' => true]);
-        $mirror = new \MM_ConfigurableChildPrice_Model_ParentPriceMirror();
+        $mirror = new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror();
         $parentId = (int) $fixture['parent_id'];
 
         $mirror->syncParents([$parentId]);
@@ -471,7 +483,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $resource = Mage::getResourceSingleton('catalog/product_action');
         self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
         $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
-        (new \MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents([(int) $fixture['parent_id']]);
+        (new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror())->syncParents([(int) $fixture['parent_id']]);
 
         $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
         self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
@@ -499,7 +511,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
             'special_price' => null,
         ], 0);
 
-        $changed = (new \MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents([
+        $changed = (new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror())->syncParents([
             $parentId,
             (int) $fixture['child_a_id'],
         ]);
@@ -526,7 +538,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
         $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
         $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 7.5], $storeId);
-        (new \MM_ConfigurableChildPrice_Model_ParentPriceMirror())->syncParents([(int) $fixture['parent_id']]);
+        (new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror())->syncParents([(int) $fixture['parent_id']]);
 
         $storeOne = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
         self::assertEqualsWithDelta(10.0, (float) $storeOne->getPrice(), 0.0001);
@@ -663,9 +675,8 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertSame(['id'], \Maho_FeedManager_Model_Feed_Fields::exported($feed));
 
         $generator = new \Maho_FeedManager_Model_Generator();
-        $generator->generatePreview($feed, 1);
-        $generatorMapper = (new \ReflectionProperty(\Maho_FeedManager_Model_Generator::class, '_mapper'))->getValue($generator);
-        self::assertInstanceOf(\MM_ConfigurableChildPrice_Model_FeedManager_Mapper::class, $generatorMapper);
+        $samples = $generator->getSampleProducts($feed, 1);
+        self::assertLessThanOrEqual(1, count($samples));
     }
 
     public function testFeedManagerMapperUsesChildPricesForVariantsInChildMode(): void
@@ -780,7 +791,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
     {
         $fixture = $this->createFixture();
         $parentId = (int) $fixture['parent_id'];
-        $this->addParentCatalogRule($parentId, 8.0);
+        $this->addParentCatalogRule($parentId);
         $this->loadRuleEventAreas();
 
         $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
@@ -788,41 +799,41 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $priceModel = Mage::helper('configurablechildprice')->getConfigurablePriceModel($parent);
 
         $childPrices = $priceModel->getChildPrices($parent);
-        self::assertEqualsWithDelta(8.0, (float) $childPrices[$fixture['child_a_id']]['final'], 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $childPrices[$fixture['child_b_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(9.0, (float) $childPrices[$fixture['child_a_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(18.0, (float) $childPrices[$fixture['child_b_id']]['final'], 0.0001);
         self::assertEqualsWithDelta(10.0, (float) $childPrices[$fixture['child_a_id']]['regular'], 0.0001);
         self::assertEqualsWithDelta(20.0, (float) $childPrices[$fixture['child_b_id']]['regular'], 0.0001);
 
         $from = $priceModel->getFromPrice($parent);
         self::assertIsArray($from);
-        self::assertEqualsWithDelta(8.0, (float) $from['final'], 0.0001);
+        self::assertEqualsWithDelta(9.0, (float) $from['final'], 0.0001);
         self::assertEqualsWithDelta(10.0, (float) $from['regular'], 0.0001);
 
         $variantPrices = $priceModel->getVariantPriceMap($parent);
-        self::assertEqualsWithDelta(8.0, (float) $variantPrices[$fixture['child_a_id']]['final'], 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $variantPrices[$fixture['child_b_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(9.0, (float) $variantPrices[$fixture['child_a_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(18.0, (float) $variantPrices[$fixture['child_b_id']]['final'], 0.0001);
 
         $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
         self::assertNotNull($childB);
-        self::assertEqualsWithDelta(8.0, $priceModel->getEffectiveChildFinalPrice($parent, $childB), 0.0001);
-        self::assertEqualsWithDelta(8.0, $priceModel->getChildFinalPrice($parent, null, $childB, null), 0.0001);
+        self::assertEqualsWithDelta(18.0, $priceModel->getEffectiveChildFinalPrice($parent, $childB), 0.0001);
+        self::assertEqualsWithDelta(18.0, $priceModel->getChildFinalPrice($parent, null, $childB, null), 0.0001);
 
         $parent->addCustomOption('simple_product', (string) $fixture['child_b_id']);
         $parent->setFinalPrice(null);
-        self::assertEqualsWithDelta(8.0, (float) $parent->getFinalPrice(), 0.0001);
+        self::assertEqualsWithDelta(18.0, (float) $parent->getFinalPrice(), 0.0001);
 
-        $mirror = new \MM_ConfigurableChildPrice_Model_ParentPriceMirror();
+        $mirror = new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror();
         $mirror->syncParents([$parentId]);
         $mirroredParent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
         self::assertEqualsWithDelta(10.0, (float) $mirroredParent->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $mirroredParent->getData('special_price'), 0.0001);
+        self::assertEqualsWithDelta(9.0, (float) $mirroredParent->getData('special_price'), 0.0001);
     }
 
     public function testParentCatalogRuleAppliesToFrontendConfigAndStructuredData(): void
     {
         $fixture = $this->createFixture();
         $parentId = (int) $fixture['parent_id'];
-        $this->addParentCatalogRule($parentId, 8.0);
+        $this->addParentCatalogRule($parentId);
         $this->loadRuleEventAreas();
 
         Mage::app()->setCurrentStore(1);
@@ -833,20 +844,27 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $block->setProduct($parent);
         $config = Mage::helper('core')->jsonDecode($block->getJsonConfig());
         self::assertIsArray($config);
-        self::assertEqualsWithDelta(8.0, (float) $config['childPrices'][$fixture['child_a_id']]['price'], 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $config['childPrices'][$fixture['child_b_id']]['price'], 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $config['fromPrice']['price'], 0.0001);
+        self::assertEqualsWithDelta(9.0, (float) $config['childPrices'][$fixture['child_a_id']]['price'], 0.0001);
+        self::assertEqualsWithDelta(18.0, (float) $config['childPrices'][$fixture['child_b_id']]['price'], 0.0001);
+        self::assertEqualsWithDelta(9.0, (float) $config['fromPrice']['price'], 0.0001);
 
         $structuredBlock = Mage::app()->getLayout()->createBlock('structureddata/jsonld_product');
         $structuredBlock->setProduct($parent);
         $groupData = (new \ReflectionMethod($structuredBlock, '_getProductGroupData'))->invoke($structuredBlock, $parent);
         self::assertIsArray($groupData);
-        $expectedPrice = Mage::helper('structureddata')->formatPrice(
-            Mage::helper('structureddata')->getDisplayPrice($parent, 8.0),
-        );
+        $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+        $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
+        $expectedBySku = [
+            (string) $childA->getSku() => Mage::helper('structureddata')->formatPrice(
+                Mage::helper('structureddata')->getDisplayPrice($parent, 9.0),
+            ),
+            (string) $childB->getSku() => Mage::helper('structureddata')->formatPrice(
+                Mage::helper('structureddata')->getDisplayPrice($parent, 18.0),
+            ),
+        ];
         self::assertNotEmpty($groupData['hasVariant']);
         foreach ($groupData['hasVariant'] as $variant) {
-            self::assertSame($expectedPrice, $variant['offers']['price']);
+            self::assertSame($expectedBySku[(string) $variant['sku']], $variant['offers']['price']);
         }
     }
 
@@ -854,13 +872,12 @@ final class PriceModeIntegrationTest extends MahoTestCase
     {
         $fixture = $this->createFixture();
         $parentId = (int) $fixture['parent_id'];
-        $this->addParentCatalogRule($parentId, 8.301);
+        $this->addParentCatalogRule($parentId);
         $this->loadRuleEventAreas();
         $priceIndexer = Mage::getResourceSingleton('catalog/product_indexer_price');
 
         foreach (['partial', 'full'] as $mode) {
             if ($mode === 'partial') {
-                $this->addParentCatalogRule($parentId, 8.301);
                 $priceIndexer->reindexProductIds([$parentId]);
             } else {
                 $priceIndexer->reindexAll();
@@ -873,11 +890,11 @@ final class PriceModeIntegrationTest extends MahoTestCase
                     ->where('customer_group_id = ?', CustomerGroup::NOT_LOGGED_IN_ID),
             );
             self::assertIsArray($row, $mode);
-            // Child final 8.301 capped by the parent rule, + fixed 2 + 10% of 8.301.
-            $expectedMax = 8.301 + 2.0 + round(8.301 * 0.10, 4);
+            // Child B final 18.0 includes the parent 10% rule, + fixed 2 + 10% of 18.0.
+            $expectedMax = 18.0 + 2.0 + round(18.0 * 0.10, 4);
             self::assertEqualsWithDelta(10.0, (float) $row['price'], 0.0001, $mode);
-            self::assertEqualsWithDelta(8.301, (float) $row['final_price'], 0.0001, $mode);
-            self::assertEqualsWithDelta(8.301, (float) $row['min_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(9.0, (float) $row['final_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(9.0, (float) $row['min_price'], 0.0001, $mode);
             self::assertEqualsWithDelta($expectedMax, (float) $row['max_price'], 0.0001, $mode);
         }
     }
@@ -886,7 +903,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
     {
         $fixture = $this->createFixture();
         $parentId = (int) $fixture['parent_id'];
-        $this->addParentCatalogRule($parentId, 8.0);
+        $this->addParentCatalogRule($parentId);
         $this->loadRuleEventAreas();
 
         $feed = Mage::getModel('feedmanager/feed')->setPlatform('google')->setStoreId(1)->setTaxMode('excl');
@@ -894,8 +911,8 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $mapper->setExtractGallery(false);
         $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
         $rowB = $mapper->extractProductData($childB);
-        self::assertEqualsWithDelta(8.0, (float) $rowB['final_price'], 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $rowB['price'], 0.0001);
+        self::assertEqualsWithDelta(18.0, (float) $rowB['final_price'], 0.0001);
+        self::assertEqualsWithDelta(18.0, (float) $rowB['price'], 0.0001);
         self::assertEqualsWithDelta(20.0, (float) $rowB['regular_price'], 0.0001);
 
         $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
@@ -907,24 +924,29 @@ final class PriceModeIntegrationTest extends MahoTestCase
             Mage::unregister('current_product');
             Mage::unregister('product');
         }
-        $price = $this->markdownFormattedPrice(8.0);
-        self::assertStringContainsString('| ' . $childB->getSku() . ' | ' . $price . ' |', $markdown);
         $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
-        self::assertStringContainsString('| ' . $childA->getSku() . ' | ' . $price . ' |', $markdown);
+        self::assertStringContainsString(
+            '| ' . $childB->getSku() . ' | ' . $this->markdownFormattedPrice(18.0) . ' |',
+            $markdown,
+        );
+        self::assertStringContainsString(
+            '| ' . $childA->getSku() . ' | ' . $this->markdownFormattedPrice(9.0) . ' |',
+            $markdown,
+        );
     }
 
     public function testJsonLdVariantValidityUsesParentCatalogRuleEndDateWhenRuleWins(): void
     {
         $fixture = $this->createFixture();
         $parentId = (int) $fixture['parent_id'];
-        $this->addParentCatalogRule($parentId, 8.0, '2026-12-31');
+        $ruleId = $this->addParentCatalogRule($parentId, 'by_percent', 10.0, '2026-12-31');
         $this->loadRuleEventAreas();
 
         $resource = Mage::getResourceSingleton('catalog/product_action');
         self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
         $resource->updateAttributes(
             [(int) $fixture['child_a_id']],
-            ['special_price' => 9.0, 'special_to_date' => '2027-12-31'],
+            ['special_price' => 9.5, 'special_to_date' => '2027-12-31'],
             0,
         );
         $resource->updateAttributes(
@@ -947,20 +969,23 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
         $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
 
-        // Child A's special ends after the parent rule: the rule is the effective price,
-        // so its end date is the validity of the advertised price.
+        // Child A's special 9.5 ends after the parent 10% rule (9.0): the rule is the effective
+        // price, so its end date is the validity of the advertised price.
         self::assertSame(
             '2026-12-31',
             $variantsBySku[(string) $childA->getSku()]['offers']['priceValidUntil'],
         );
-        // Child B's special is lower than the parent rule, so its own validity applies.
+        // Child B's special 7.0 is lower than the parent rule, so its own validity applies.
         self::assertSame(
             '2027-12-31',
             $variantsBySku[(string) $childB->getSku()]['offers']['priceValidUntil'],
         );
 
         // A parent rule without an end date falls back to the standard validity window.
-        $this->addParentCatalogRule($parentId, 8.0);
+        $rule = Mage::getModel('catalogrule/rule')->load($ruleId);
+        $rule->setToDate(null)->save();
+        Mage::getResourceSingleton('catalogrule/rule')->updateRuleProductData($rule);
+        \Mage_CatalogRule_Model_Rule::clearProductPriceRuleCache();
         $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
         $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
         $block = Mage::app()->getLayout()->createBlock('structureddata/jsonld_product');
@@ -1125,24 +1150,50 @@ final class PriceModeIntegrationTest extends MahoTestCase
         );
     }
 
-    private function addParentCatalogRule(int $parentId, float $rulePrice, ?string $endDate = null): void
-    {
-        $date = Mage::app()->getLocale()->formatDateForDb(
-            Mage::app()->getLocale()->utcToStore(1),
-            withTime: false,
-        );
-        $this->adapter()->insertOnDuplicate(
-            $this->table('catalogrule/rule_product_price'),
-            [
-                'rule_date' => $date,
-                'customer_group_id' => CustomerGroup::NOT_LOGGED_IN_ID,
-                'product_id' => $parentId,
-                'rule_price' => $rulePrice,
-                'website_id' => 1,
-                'earliest_end_date' => $endDate,
+    private function addParentCatalogRule(
+        int $parentId,
+        string $operator = 'by_percent',
+        float $amount = 10.0,
+        ?string $endDate = null,
+    ): int {
+        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        $locale = Mage::app()->getLocale();
+        $fromDate = $locale->formatDateForDb($locale->utcToStore(1)->modify('-1 day'), withTime: false);
+        $rule = Mage::getModel('catalogrule/rule')
+            ->setName('Configurable child price test ' . bin2hex(random_bytes(4)))
+            ->setIsActive(true)
+            ->setFromDate($fromDate)
+            ->setToDate($endDate)
+            ->setWebsiteIds([1])
+            ->setCustomerGroupIds([CustomerGroup::NOT_LOGGED_IN_ID])
+            ->setSimpleAction($operator)
+            ->setDiscountAmount($amount)
+            ->setSortOrder(0)
+            ->setStopRulesProcessing(false);
+        $rule->loadPost(['conditions' => [
+            '1' => [
+                'type' => 'catalogrule/rule_condition_combine',
+                'aggregator' => 'all',
+                'value' => '1',
+                'new_child' => '',
             ],
-            ['rule_price', 'earliest_end_date'],
-        );
+            '1--1' => [
+                'type' => 'catalogrule/rule_condition_product',
+                'attribute' => 'sku',
+                'operator' => '==',
+                'value' => (string) $parent->getSku(),
+            ],
+        ]]);
+        $rule->save();
+        $ruleId = (int) $rule->getId();
+        if ($ruleId <= 0) {
+            throw new \RuntimeException('Could not create the parent catalog rule.');
+        }
+        $this->catalogRuleIds[] = $ruleId;
+        Mage::getResourceSingleton('catalogrule/rule')->updateRuleProductData($rule);
+        \Mage_CatalogRule_Model_Rule::clearProductPriceRuleCache();
+
+        return $ruleId;
     }
 
     /**

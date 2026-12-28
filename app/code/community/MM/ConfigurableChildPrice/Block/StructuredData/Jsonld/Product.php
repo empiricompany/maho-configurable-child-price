@@ -35,10 +35,11 @@ class MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product extends Maho
         $currency = $structuredHelper->getCurrencyCode($product->getStoreId());
         $priceModel = $helper->getConfigurablePriceModel($product);
         $variantPrices = $priceModel->getVariantPriceMap($product);
-        $parentCatalogRule = $priceModel->getParentCatalogRuleData($product);
 
         $sharedOffer = $this->_getSharedOfferFields($product, $currency);
         $fallbackValidUntil = $structuredHelper->getFallbackPriceValidUntil($product->getStoreId());
+
+        $hidesPrice = Mage::helper('catalog')->canApplyMsrp($product);
 
         $variants = [];
         foreach ($this->_getVariantProducts($product, $attributeCodes) as $child) {
@@ -46,11 +47,13 @@ class MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product extends Maho
             if (!isset($variantPrices[$childId])) {
                 continue;
             }
+            $variantPrice = $variantPrices[$childId];
+            $parentRule = $priceModel->applyParentCatalogRule($product, (float) $variantPrice['regular']);
             $priceValidUntil = $this->getVariantPriceValidUntil(
                 $child,
-                (float) $variantPrices[$childId]['final'],
-                (float) $variantPrices[$childId]['raw_final'],
-                $parentCatalogRule,
+                (float) $variantPrice['final'],
+                (float) $variantPrice['raw_final'],
+                $parentRule,
                 $fallbackValidUntil,
             );
             $variant = $this->_getVariantData(
@@ -63,6 +66,9 @@ class MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product extends Maho
                 $priceValidUntil,
             );
             if ($variant !== []) {
+                if ($hidesPrice) {
+                    unset($variant['offers']);
+                }
                 $variants[] = $variant;
                 if (count($variants) >= self::VARIANTS_LIMIT) {
                     break;
@@ -163,20 +169,19 @@ class MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product extends Maho
     /**
      * Validity of the advertised variant price, using the parent catalog rule end date when it wins.
      *
-     * @param array{price: float, end_date: ?string}|null $parentCatalogRule
+     * @param array{price: float, end_date: ?string} $parentRule
      */
     private function getVariantPriceValidUntil(
         Mage_Catalog_Model_Product $child,
         float $effectiveFinal,
         float $rawFinal,
-        ?array $parentCatalogRule,
+        array $parentRule,
         string $fallbackValidUntil,
     ): string {
-        if ($parentCatalogRule !== null
-            && round($rawFinal, 4) > round($effectiveFinal, 4)
-            && abs(round($effectiveFinal, 4) - round($parentCatalogRule['price'], 4)) < 0.0001
+        if (round($rawFinal, 4) > round($effectiveFinal, 4)
+            && abs(round($effectiveFinal, 4) - round($parentRule['price'], 4)) < 0.0001
         ) {
-            return $parentCatalogRule['end_date'] ?? $fallbackValidUntil;
+            return $parentRule['end_date'] ?? $fallbackValidUntil;
         }
 
         $childValidUntil = $this->_getPriceValidUntil($child);

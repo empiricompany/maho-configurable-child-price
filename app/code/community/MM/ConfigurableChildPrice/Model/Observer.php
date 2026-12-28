@@ -146,6 +146,50 @@ class MM_ConfigurableChildPrice_Model_Observer
         }
     }
 
+    #[Maho\Config\Observer('controller_action_layout_load_before', area: 'frontend')]
+    public function addChildPriceLayoutHandle(Maho\Event\Observer $observer): void
+    {
+        try {
+            $event = $observer->getEvent();
+            if ($event === null) {
+                return;
+            }
+            $layout = $event->getLayout();
+            if (!$layout instanceof Mage_Core_Model_Layout) {
+                return;
+            }
+            $update = $layout->getUpdate();
+            if (!$update instanceof Mage_Core_Model_Layout_Update) {
+                return;
+            }
+
+            /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
+            $helper = Mage::helper('configurablechildprice');
+            $product = Mage::registry('current_product');
+            if ($product instanceof Mage_Catalog_Model_Product
+                && $product->getTypeId() === Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE
+                && $helper->isChildPriceModeForProduct($product)
+            ) {
+                $update->addHandle('configurablechildprice_product_view');
+                return;
+            }
+
+            $action = $event->getAction();
+            if ($helper->isEnabled()
+                && $action instanceof Mage_Core_Controller_Varien_Action
+                && in_array($action->getFullActionName(), [
+                    'catalog_category_view',
+                    'catalogsearch_result_index',
+                    'catalog_product_compare_index',
+                ], true)
+            ) {
+                $update->addHandle('configurablechildprice_listing');
+            }
+        } catch (\Throwable $e) {
+            Mage::logException($e);
+        }
+    }
+
     #[Maho\Config\Observer('catalog_product_view_config')]
     public function addConfigurableChildPriceOptions(Maho\Event\Observer $observer): void
     {
@@ -235,7 +279,7 @@ class MM_ConfigurableChildPrice_Model_Observer
         ));
     }
 
-    private function getMirror(): MM_ConfigurableChildPrice_Model_ParentPriceMirror
+    private function getMirror(): MM_ConfigurableChildPrice_Service_Parent_Price_Mirror
     {
         $mirror = Mage::getService('configurablechildprice/parent_price_mirror');
         if (!$mirror instanceof MM_ConfigurableChildPrice_Service_Parent_Price_Mirror) {

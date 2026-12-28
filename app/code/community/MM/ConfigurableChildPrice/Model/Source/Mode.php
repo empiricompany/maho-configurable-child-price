@@ -36,7 +36,13 @@ class MM_ConfigurableChildPrice_Model_Source_Mode extends Mage_Eav_Model_Entity_
                 ],
             ];
         }
-        return $this->_options;
+        if (!$withEmpty) {
+            return $this->_options;
+        }
+        return array_merge(
+            [['value' => '', 'label' => '']],
+            $this->_options,
+        );
     }
 
     /**

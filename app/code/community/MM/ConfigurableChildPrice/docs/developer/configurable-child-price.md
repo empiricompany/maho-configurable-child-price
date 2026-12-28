@@ -17,21 +17,17 @@ SPDX-License-Identifier: OSL-3.0
 - Helper `MM_ConfigurableChildPrice_Helper_Data`:
   `isEnabled()`, `getProductMode()`, `getProductModeById()`, `isChildPriceModeForProduct()`,
   `isChildPriceModeForProductId()`, `getConfigurablePriceModel()`.
-- Product type rewrite `catalog/product_type_configurable` (`MM_ConfigurableChildPrice_Model_Product_Type_Configurable`):
-  `getSku()` keeps the string return type while the backend duplicate saves the new configurable product before its SKU is assigned; for a normal product it delegates to `parent::getSku()`.
 - Price model rewrite `catalog/product_type_configurable_price` (`MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price`):
   `isChildPriceMode()`, `getSelectedChild()`, `getChildById()`, `getChildren()`, `isChildAvailable()`,
   `getChildPrices()`, `getFromPrice()`, `getVariantPriceMap()`, `prepareChild()`, `getFinalPrice()`,
-  `getChildFinalPrice()`, `getEffectiveChildFinalPrice()`, `getParentCatalogRuleData()`, and
+  `getChildFinalPrice()`, `getEffectiveChildFinalPrice()`, `applyParentCatalogRule()`, and
   `isQuoteItemProduct()`.
-  `getParentCatalogRuleData()` returns the active parent rule price and its `earliest_end_date`;
+  `applyParentCatalogRule()` applies the active parent rule actions (from `catalogrule/rule_product`)
+  to a child base price and returns the rule price with the earliest end date of the rules that lower it.
   `getChildPrices()` and `getVariantPriceMap()` include the pre-rule `raw_final` alongside the
-  effective `final`.
-  `getEffectiveChildFinalPrice()` computes the child final price, then dispatches
-  `catalog_product_get_final_price` on a clone of the parent so parent catalog rules apply with `min`;
-  `getChildPrices()`, `getFromPrice()`, `getVariantPriceMap()` and the `getChildFinalPrice()` override
-  all return effective prices. `getFinalPrice()` uses the selected effective child price, applies parent
-  custom options, and dispatches the parent rule once without duplicating it in the no-selection branch.
+  effective `final`. Each effective child price is the lower of the child final price (special, group,
+  tier and child rules) and the parent rule price computed on that child's list price, as in the core
+  parent price calculation.
   The selected child is loaded fresh by ID with the
   parent store (so price, special, group and tier data are always available) and attached to the
   `simple_product` quote item option when present. `getChildById()` and `getSelectedChild()` validate
@@ -56,17 +52,16 @@ SPDX-License-Identifier: OSL-3.0
   lowest child final price, `max_price` the highest child final price, and `tier_price` / `group_price`
   the lowest child values, preferring in-stock children when the parent has at least one in-stock child.
   Parent-mode parents run through `parent::_applyConfigurableOption()`; child-mode rows are then reset
-  from the child aggregate, so the module does not copy the core option delta method. Parent
-  `prepare_catalog_product_price_index_table` runs again on child-mode rows after aggregation so parent
-  catalog rules apply with `min`; custom option maximums also join the active parent rule price and the
-  child stock status. The module reuses the core temporary tables through
+  from the child aggregate, so the module does not copy the core option delta method. Before
+  aggregation, each child aggregate price is set to the lower of its final price and the parent catalog
+  rule price computed on the child list price; custom option maximums use the same adjusted child
+  price and the child stock status. The module reuses the core temporary tables through
   `_getConfigurableOptionAggregateTable()` and `_getConfigurableOptionPriceTable()`.
 - `catalog/product_indexer_price` rewrite adds `catalog/configurablechildprice/enabled` to
   `$_relatedConfigSettings` and `configurable_child_price_mode` to `_getDependentAttributes()`,
   so a global or per-product mode change marks Product Prices for reindexing.
-- Parent price mirror `Model/ParentPriceMirror.php` (`MM_ConfigurableChildPrice_Model_ParentPriceMirror`),
-  registered as service `configurablechildprice/parent_price_mirror`
-  (`MM_ConfigurableChildPrice_Service_Parent_Price_Mirror`):
+- Parent price mirror service `Service/Parent/Price/Mirror.php` (`MM_ConfigurableChildPrice_Service_Parent_Price_Mirror`),
+  registered as `configurablechildprice/parent_price_mirror` and resolved through `Mage::getService()`:
   `syncParents()` and `syncAll()` compute the cheapest available child "From" values per assigned website
   in the website default store with the guest customer group. They load each store product once and write
   `price`, `special_price` and empty parent special dates at website scope through
@@ -91,6 +86,10 @@ SPDX-License-Identifier: OSL-3.0
     is switched on.
   - `catalog_product_view_config`: replace `OptionsPrice` prices with the cheapest child price and clear
     parent tier prices in child mode.
+  - `controller_action_layout_load_before` (frontend): add `configurablechildprice_product_view`
+    (CSS and `product.js`) only for a child-mode configurable product view, and
+    `configurablechildprice_listing` (CSS only) on catalog listing routes when the global setting is
+    enabled, so assets are not loaded on every page or for parent/simple products.
 - Price indexer resource `Model/Resource/Product/Indexer/Price/Configurable.php` also calls
   `syncAll()` after `reindexAll()` commit and `syncParents()` after `reindexEntity()`, wrapped in try/catch
   logging, so a full or incremental Product Prices reindex refreshes the mirror.

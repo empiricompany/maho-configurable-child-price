@@ -27,7 +27,6 @@ SPDX-License-Identifier: OSL-3.0
             </configurablechildprice>
             <catalog>
                 <rewrite>
-                    <product_type_configurable>MM_ConfigurableChildPrice_Model_Product_Type_Configurable</product_type_configurable>
                     <product_type_configurable_price>MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price</product_type_configurable_price>
                     <product_indexer_price>MM_ConfigurableChildPrice_Model_Product_Indexer_Price</product_indexer_price>
                 </rewrite>

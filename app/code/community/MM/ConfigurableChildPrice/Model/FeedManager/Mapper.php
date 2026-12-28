@@ -55,6 +55,7 @@ class MM_ConfigurableChildPrice_Model_FeedManager_Mapper extends Maho_FeedManage
 
         return [
             'final_price' => $childData['final'],
+            'catalog_price' => $regularPrice,
             'regular_price' => $regularPrice,
             'special_price' => $specialPrice,
             'price' => $childData['final'],

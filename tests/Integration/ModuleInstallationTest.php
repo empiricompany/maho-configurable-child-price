@@ -35,6 +35,9 @@ final class ModuleInstallationTest extends MahoTestCase
         $options = $attribute->getSource()->getAllOptions(false);
         self::assertCount(3, $options);
         self::assertSame(['0', '1', '2'], array_map(static fn(array $option): string => (string) $option['value'], $options));
+        $optionsWithEmpty = $attribute->getSource()->getAllOptions(true);
+        self::assertCount(4, $optionsWithEmpty);
+        self::assertSame('', (string) $optionsWithEmpty[0]['value']);
     }
 
     public function testAdminPriceLockBlockExposesGlobalSetting(): void
@@ -50,7 +53,6 @@ final class ModuleInstallationTest extends MahoTestCase
     {
         $service = Mage::getService('configurablechildprice/parent_price_mirror');
         self::assertInstanceOf(\MM_ConfigurableChildPrice_Service_Parent_Price_Mirror::class, $service);
-        self::assertInstanceOf(\MM_ConfigurableChildPrice_Model_ParentPriceMirror::class, $service);
     }
 
     public function testTheModuleClassesAreAutoloadable(): void
@@ -63,9 +65,7 @@ final class ModuleInstallationTest extends MahoTestCase
             \MM_ConfigurableChildPrice_Model_ContentNegotiation_Observer::class,
             \MM_ConfigurableChildPrice_Model_FeedManager_Mapper::class,
             \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror::class,
-            \MM_ConfigurableChildPrice_Model_ParentPriceMirror::class,
             \MM_ConfigurableChildPrice_Model_Product_Indexer_Price::class,
-            \MM_ConfigurableChildPrice_Model_Product_Type_Configurable::class,
             \MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price::class,
             \MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurable::class,
             \MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item::class,

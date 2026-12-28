@@ -246,20 +246,49 @@
         }
     };
 
+    const PRICE_HISTORY_NOTICE_CLASS = 'price-history-notice';
+
+    const removePriceHistoryNotice = (box) => {
+        const parent = box.parentElement;
+        if (!parent) {
+            return;
+        }
+        for (const child of Array.from(parent.children)) {
+            if (child.classList && child.classList.contains(PRICE_HISTORY_NOTICE_CLASS)) {
+                child.remove();
+            }
+        }
+    };
+
     const updatePriceBoxes = (config, optionsPrice, selection) => {
         const boxes = findPriceBoxes(config.productId);
         const priceHtml = selection.entry && typeof selection.entry.priceHtml === 'string'
             ? selection.entry.priceHtml.trim()
             : '';
         if (priceHtml) {
-            for (const { box } of boxes) {
+            const hasMainBox = boxes.some((entry) => entry.suffix === '');
+            boxes.forEach(({ box, suffix }, index) => {
                 const template = document.createElement('template');
                 template.innerHTML = priceHtml;
                 const newBox = template.content.querySelector('.price-box') || template.content.firstElementChild;
-                if (newBox) {
-                    box.replaceWith(newBox);
+                if (!newBox) {
+                    return;
                 }
-            }
+                const newNotice = template.content.querySelector(`.${PRICE_HISTORY_NOTICE_CLASS}`);
+                if (suffix) {
+                    if (newBox.id) {
+                        newBox.id += suffix;
+                    }
+                    newBox.querySelectorAll('[id]').forEach((element) => {
+                        element.id += suffix;
+                    });
+                }
+                removePriceHistoryNotice(box);
+                box.replaceWith(newBox);
+                if (newNotice && (suffix === '' || (!hasMainBox && index === 0))) {
+                    newBox.insertAdjacentElement('afterend', newNotice);
+                }
+            });
         }
         const updatedBoxes = findPriceBoxes(config.productId);
         updateTierPrices(selection, config, updatedBoxes);

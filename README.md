@@ -21,7 +21,7 @@ The tax class is the parent tax class.
 ## Requirements
 
 - PHP >= 8.5
-- Maho Commerce with the Feed Manager mapper factory and Content Negotiation product variants hooks listed in the developer notes
+- Maho Commerce 27.1 or later (uses the Feed Manager mapper factory and Content Negotiation product variants hooks). Composer refuses older Maho versions.
 
 ## Installation
 
@@ -69,7 +69,7 @@ In child price mode the price of a configurable product on a product page or in 
 
 - **Price**, **Special Price**, **Group Price**, **Tier Price** and catalog price rules go on the child product.
 - Tier prices use the quantity of the selected variant line.
-- The parent can still have catalog price rules; they apply to the child price with the lower of the two prices, as in the default mode.
+- The parent can still have catalog price rules; their actions apply to the child list price, as they apply to the parent list price in the default mode, and the lower of the child final price and that rule price is charged.
 - Custom options on the parent are added to the child price.
 
 ## Stock and quantity increments
@@ -92,10 +92,11 @@ Run **System > Index Management > Product Prices** or `./maho index:reindex cata
 This module ships with the standard Maho CI gates:
 
 - **Pest** - `vendor/bin/pest`
+- **JavaScript tests** - `node --test tests/js/configurable-child-price.test.mjs`
 - **PHPStan** (level 8) - `vendor/bin/phpstan analyze`
 - **Rector** (dry-run) - `vendor/bin/rector --dry-run`
 - **PHP CS Fixer** (dry-run) - `vendor/bin/php-cs-fixer fix --dry-run`
 - **PHP / XML syntax checks** - automatic on CI
 
 Run `composer install` and execute any of the above locally before pushing.
-`composer test:db` installs a throwaway SQLite store and runs the integration suite (module installation, pricing, mirror, API, feed and structured data). The CI workflow runs the same suite on PHP 8.5 with SQLite.
+`composer test:js` runs the JavaScript tests, and `composer test:db` installs a throwaway SQLite store and runs the integration suite (module installation, pricing, mirror, API, feed and structured data). The CI workflow runs both suites on PHP 8.5 with SQLite.

@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!--
+SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
+SPDX-License-Identifier: OSL-3.0
+-->
+<jstranslator>
+    <script path="configurablechildprice/product.js" module="configurablechildprice">
+        <in-stock translate="message">
+            <message>In Stock</message>
+        </in-stock>
+        <out-of-stock translate="message">
+            <message>Out of Stock</message>
+        </out-of-stock>
+    </script>
+</jstranslator>

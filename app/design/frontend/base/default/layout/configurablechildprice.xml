@@ -12,13 +12,16 @@ SPDX-License-Identifier: OSL-3.0
                 <template>catalog/product/price.phtml</template>
             </action>
         </reference>
+    </default>
+    <configurablechildprice_product_view>
+        <reference name="head">
+            <action method="addCss"><stylesheet>css/configurablechildprice.css</stylesheet></action>
+            <action method="addJs"><script>configurablechildprice/product.js</script></action>
+        </reference>
+    </configurablechildprice_product_view>
+    <configurablechildprice_listing>
         <reference name="head">
             <action method="addCss"><stylesheet>css/configurablechildprice.css</stylesheet></action>
         </reference>
-    </default>
-    <catalog_product_view>
-        <reference name="head">
-            <action method="addJs"><script>configurablechildprice/product.js</script></action>
-        </reference>
-    </catalog_product_view>
+    </configurablechildprice_listing>
 </layout>

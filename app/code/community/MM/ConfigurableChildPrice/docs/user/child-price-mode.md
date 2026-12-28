@@ -60,7 +60,7 @@ After the shopper selects all options the page shows the price of that child.
 
 - **Price**, **Special Price**, **Group Price**, **Tier Price** and catalog price rules go on the child product.
 - Tier prices use the quantity of the selected variant line.
-- The parent can still have catalog price rules; they apply to the child price with the lower of the two prices, as in the default mode.
+- The parent can still have catalog price rules; their actions apply to the child list price, as they apply to the parent list price in the default mode, and the lower of the child final price and that rule price is charged.
 - Custom options on the parent are added to the child price.
 - The product page keeps the parent and child order lines unchanged, and the invoice shows the line of the parent.
 

@@ -43,9 +43,15 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
             if (!isset($childPriceMap[$childId])) {
                 continue;
             }
+            $displayPrices = $this->getDisplayPrices(
+                $product,
+                $child,
+                $childPriceMap[$childId]['final'],
+                $childPriceMap[$childId]['regular'],
+            );
             $entry = [
-                'price' => $this->roundConvertedPrice($product, $childPriceMap[$childId]['final']),
-                'oldPrice' => $this->roundConvertedPrice($product, $childPriceMap[$childId]['regular']),
+                'price' => $displayPrices['price'],
+                'oldPrice' => $displayPrices['oldPrice'],
             ];
             $priceHtml = $this->getChildPriceHtml($child, $product, $childPriceMap[$childId]);
             if ($priceHtml !== '') {
@@ -63,9 +69,19 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         }
 
         $from = $priceModel->getFromPrice($product);
+        if ($from !== null) {
+            $fromDisplayPrices = $this->getDisplayPrices(
+                $product,
+                $product,
+                $from['final'],
+                $from['regular'],
+            );
+        } else {
+            $fromDisplayPrices = ['price' => 0.0, 'oldPrice' => 0.0];
+        }
         $fromPrice = [
-            'price' => $from !== null ? $this->roundConvertedPrice($product, $from['final']) : 0.0,
-            'oldPrice' => $from !== null ? $this->roundConvertedPrice($product, $from['regular']) : 0.0,
+            'price' => $fromDisplayPrices['price'],
+            'oldPrice' => $fromDisplayPrices['oldPrice'],
         ];
         $fromPriceHtml = $this->getFromPriceHtml($product, $from);
         if ($fromPriceHtml !== '') {
@@ -77,6 +93,13 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         $config['basePrice'] = $fromPrice['price'];
         $config['oldPrice'] = $fromPrice['oldPrice'];
         $config['labels'] = $this->getPriceBoxLabels();
+        if (isset($config['variantOldPrices']) && is_array($config['variantOldPrices'])) {
+            foreach ($childPrices as $childId => $entry) {
+                $config['variantOldPrices'][$childId] = $entry['oldPrice'] > $entry['price']
+                    ? $entry['oldPrice']
+                    : null;
+            }
+        }
 
         if (isset($config['attributes']) && is_array($config['attributes'])) {
             foreach ($config['attributes'] as &$attribute) {
@@ -105,6 +128,34 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
     }
 
     /**
+     * Price and old price sent to the client. When Maho_PriceHistory applies, the old price is the crossed-out
+     * price of the history; when the store announces no reduction, the old price equals the price so the price
+     * box stays empty of old price and badge.
+     *
+     * @return array{price: float, oldPrice: float}
+     */
+    protected function getDisplayPrices(
+        Mage_Catalog_Model_Product $parent,
+        Mage_Catalog_Model_Product $source,
+        float $final,
+        float $regular,
+    ): array {
+        $price = $this->roundConvertedPrice($parent, $final);
+        if (!$source->hasData('crossed_out_price')) {
+            return ['price' => $price, 'oldPrice' => $this->roundConvertedPrice($parent, $regular)];
+        }
+        $crossedOut = $source->getData('crossed_out_price');
+        $crossedOutFinal = $source->getData('crossed_out_final_price');
+        if ($crossedOut === null
+            || ($crossedOutFinal !== null && abs((float) $crossedOutFinal - $final) >= 0.005)
+        ) {
+            return ['price' => $price, 'oldPrice' => $price];
+        }
+        $oldPrice = $this->roundConvertedPrice($parent, (float) $crossedOut);
+        return ['price' => $price, 'oldPrice' => $oldPrice > $price ? $oldPrice : $price];
+    }
+
+    /**
      * @param array{final: float, regular: float, raw_final: float} $childPrice
      */
     protected function getChildPriceHtml(
@@ -119,6 +170,9 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         }
         $render->setData('entity_id', $parent->getId());
         $render->setData('tax_class_id', $parent->getData('tax_class_id'));
+        // Like core configurable products, the price-history notice below a variant price shows no amount
+        // because the options change the crossed-out price.
+        $render->setHasOptions(true);
         $render->setData('price', (float) $childPrice['regular']);
         $render->setFinalPrice((float) $childPrice['final']);
         $render->setData('minimal_price', null);

@@ -13,6 +13,9 @@
     "require": {
         "php": ">=8.5"
     },
+    "conflict": {
+        "mahocommerce/maho": "<27.1"
+    },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "*",
         "mahocommerce/maho": "dev-main",
@@ -41,6 +44,7 @@
     "prefer-stable": true,
     "scripts": {
         "test": "vendor/bin/pest",
+        "test:js": "node --test tests/js/configurable-child-price.test.mjs",
         "test:db": "php tests/pest-with-test-db.php",
         "lint": "find app tests -type f -name '*.php' -exec php -l {} +",
         "cs": "vendor/bin/php-cs-fixer fix --dry-run --diff",

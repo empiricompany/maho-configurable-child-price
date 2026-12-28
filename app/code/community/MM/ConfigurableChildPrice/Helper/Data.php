@@ -92,11 +92,6 @@ class MM_ConfigurableChildPrice_Helper_Data extends Mage_Core_Helper_Abstract
         unset($this->productModeCache[$productId]);
     }
 
-    public function getReadConnection(): Maho\Db\Adapter\AdapterInterface
-    {
-        return $this->getConnection('core_read');
-    }
-
     public function getWriteConnection(): Maho\Db\Adapter\AdapterInterface
     {
         return $this->getConnection('core_write');

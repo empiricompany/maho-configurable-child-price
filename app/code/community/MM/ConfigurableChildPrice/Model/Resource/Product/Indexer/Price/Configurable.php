@@ -132,6 +132,8 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         $select->group(['l.parent_id', 'ci.entity_id', 'ci.customer_group_id', 'ci.website_id']);
         $write->query($select->insertFromSelect($coaTable));
 
+        $this->_applyParentCatalogRulesToChildPrices($coaTable);
+
         $select = $write->select()
             ->from(['coa' => $coaTable], [])
             ->joinLeft(
@@ -181,6 +183,13 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                 'le.entity_id = ci.entity_id',
                 [],
             )
+            ->join(
+                ['coa' => $coaTable],
+                'coa.parent_id = l.parent_id AND coa.child_id = ci.entity_id'
+                    . ' AND coa.customer_group_id = ci.customer_group_id'
+                    . ' AND coa.website_id = ci.website_id',
+                [],
+            )
             ->joinLeft(
                 ['css' => $this->getTable('cataloginventory/stock_status')],
                 'css.product_id = ci.entity_id AND css.website_id = ci.website_id',
@@ -190,7 +199,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             ->where('l.parent_id = i.entity_id')
             ->where('ci.customer_group_id = i.customer_group_id')
             ->where('ci.website_id = i.website_id')
-            ->where('ci.final_price = io.min_price')
+            ->where('coa.price = io.min_price')
             ->where('le.required_options = 0');
 
         $select = $write->select()
@@ -204,20 +213,6 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         $write->query($select->crossUpdateFromSelect(['i' => $finalTable]));
 
         $select = $write->select()
-            ->join(['wd' => $this->_getWebsiteDateTable()], 'i.website_id = wd.website_id', []);
-        $value = $this->_joinChildPriceModeAttribute($select, 'i.entity_id');
-        $select->where($this->_childPriceModeCondition($value));
-        Mage::dispatchEvent('prepare_catalog_product_price_index_table', [
-            'index_table' => ['i' => $finalTable],
-            'select' => $select,
-            'entity_id' => 'i.entity_id',
-            'customer_group_id' => 'i.customer_group_id',
-            'website_id' => 'i.website_id',
-            'website_date' => 'wd.website_date',
-            'update_fields' => ['price', 'min_price', 'max_price'],
-        ]);
-
-        $select = $write->select()
             ->from(['i' => $finalTable], [])
             ->join(['e' => $this->getTable('catalog/product')], 'e.entity_id = i.entity_id', [])
             ->joinLeft(['coa' => $coaTable], 'coa.parent_id = i.entity_id', [])
@@ -227,8 +222,107 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         $select->where($this->_childPriceModeCondition($value));
         $write->query($select->deleteFromSelect('i'));
 
-        $write->delete($coaTable);
         $write->delete($copTable);
+
+        return $this;
+    }
+
+    /**
+     * Apply the active catalog rules of each parent to its children prices in the aggregate table.
+     */
+    protected function _applyParentCatalogRulesToChildPrices(string $coaTable): static
+    {
+        $write = $this->getWriteAdapter();
+        $select = $write->select()
+            ->distinct(true)
+            ->from(['rp' => $this->getTable('catalogrule/rule_product')], [
+                'product_id',
+                'website_id',
+                'customer_group_id',
+                'rule_product_id',
+                'rule_id',
+                'action_operator',
+                'action_amount',
+                'action_stop',
+                'sort_order',
+            ])
+            ->join(
+                ['r' => $this->getTable('catalogrule/rule')],
+                'r.rule_id = rp.rule_id',
+                ['from_date', 'to_date'],
+            )
+            ->join(
+                ['wd' => $this->_getWebsiteDateTable()],
+                'wd.website_id = rp.website_id',
+                ['website_date'],
+            )
+            ->join(
+                ['coa' => $coaTable],
+                'coa.parent_id = rp.product_id AND coa.website_id = rp.website_id'
+                    . ' AND coa.customer_group_id = rp.customer_group_id',
+                [],
+            )
+            ->where('r.is_active = ?', 1)
+            ->where('r.from_date IS NULL OR r.from_date <= wd.website_date')
+            ->where('r.to_date IS NULL OR r.to_date >= wd.website_date')
+            ->order(['rp.product_id', 'rp.website_id', 'rp.customer_group_id', 'rp.sort_order', 'rp.rule_product_id']);
+
+        $rulesByScope = [];
+        foreach ($write->fetchAll($select) as $row) {
+            $scopeKey = (int) $row['product_id'] . '|' . (int) $row['website_id'] . '|' . (int) $row['customer_group_id'];
+            $rulesByScope[$scopeKey][] = [
+                'operator' => (string) $row['action_operator'],
+                'amount' => (float) $row['action_amount'],
+                'stop' => (bool) $row['action_stop'],
+            ];
+        }
+
+        foreach ($rulesByScope as $scopeKey => $rules) {
+            [$parentId, $websiteId, $customerGroupId] = array_map(intval(...), explode('|', (string) $scopeKey));
+            $children = $write->fetchAll($write->select()
+                ->from(['coa' => $coaTable], [
+                    'child_id' => 'coa.child_id',
+                    'final_price' => 'coa.price',
+                    'base_price' => $write->getIfNullSql('coa.group_price', 'ci.price'),
+                ])
+                ->join(
+                    ['ci' => $this->getIdxTable()],
+                    'ci.entity_id = coa.child_id AND ci.customer_group_id = coa.customer_group_id'
+                        . ' AND ci.website_id = coa.website_id',
+                    [],
+                )
+                ->where('coa.parent_id = ?', $parentId)
+                ->where('coa.website_id = ?', $websiteId)
+                ->where('coa.customer_group_id = ?', $customerGroupId));
+            foreach ($children as $childRow) {
+                $rulePrice = (float) $childRow['base_price'];
+                foreach ($rules as $rule) {
+                    $rulePrice = max(0.0, (float) Mage::helper('catalogrule')->calcPriceRule(
+                        $rule['operator'],
+                        $rule['amount'],
+                        $rulePrice,
+                    ));
+                    if ($rule['stop']) {
+                        break;
+                    }
+                }
+                $rawFinal = (float) $childRow['final_price'];
+                $effective = max(0.0, min($rawFinal, $rulePrice));
+                if (abs($effective - $rawFinal) <= 0.00005) {
+                    continue;
+                }
+                $write->update(
+                    $coaTable,
+                    ['price' => $effective],
+                    [
+                        'parent_id = ?' => $parentId,
+                        'child_id = ?' => (int) $childRow['child_id'],
+                        'customer_group_id = ?' => $customerGroupId,
+                        'website_id = ?' => $websiteId,
+                    ],
+                );
+            }
+        }
 
         return $this;
     }
@@ -279,7 +373,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                 'css.product_id = ci.entity_id AND css.website_id = ci.website_id',
                 [],
             );
-        $basePrice = $this->_getChildBasePriceExpression($select, 'l.parent_id', 'wd.website_date');
+        $basePrice = $this->_getChildBasePriceExpression($select, 'l.parent_id');
         $childMaxPrice = $basePrice . ' + '
             . $write->getIfNullSql('ov.max_price', 0) . ' + '
             . $write->getIfNullSql('os.max_price', 0);
@@ -309,6 +403,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             )
             ->columns(['max_price' => new Maho\Db\Expr('cm.max_price')]);
         $write->query($update->crossUpdateFromSelect(['i' => $finalTable]));
+        $write->delete($this->_getConfigurableOptionAggregateTable());
 
         return $this;
     }
@@ -381,7 +476,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             'otps.price',
             $write->getRoundSql('otpd.price * cwd.rate', 4),
         );
-        $basePrice = $this->_getChildBasePriceExpression($perOption, 'l.parent_id', 'cwd.website_date');
+        $basePrice = $this->_getChildBasePriceExpression($perOption, 'l.parent_id');
         $maxPriceRound = $write->getRoundSql("{$basePrice} * {$optPriceValue} / 100.0", 4);
         $maxPriceExpr = $write->getCheckSql("{$optPriceType} = 'fixed'", $optFixedValue, $maxPriceRound);
         $perOption->columns([
@@ -466,7 +561,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             'ops.price',
             $write->getRoundSql('opd.price * cwd.rate', 4),
         );
-        $basePrice = $this->_getChildBasePriceExpression($select, 'l.parent_id', 'cwd.website_date');
+        $basePrice = $this->_getChildBasePriceExpression($select, 'l.parent_id');
         $maxPriceRound = $write->getRoundSql("{$basePrice} * {$optPriceValue} / 100.0", 4);
         $maxPriceExpr = $write->getCheckSql("{$optPriceType} = 'fixed'", $optFixedValue, $maxPriceRound);
         $select->columns([
@@ -477,26 +572,25 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
     }
 
     /**
-     * Join the parent catalog rule price for the selected website date and return the child base price expression.
+     * Join the child aggregate price already adjusted by the parent catalog rules.
      */
     private function _getChildBasePriceExpression(
         Maho\Db\Select $select,
         string $parentExpression,
-        string $websiteDateExpression,
     ): string {
         $write = $this->getWriteAdapter();
         $select->joinLeft(
-            ['rp' => $this->getTable('catalogrule/rule_product_price')],
-            "rp.product_id = {$parentExpression}"
-                . ' AND rp.website_id = ci.website_id'
-                . ' AND rp.customer_group_id = ci.customer_group_id'
-                . " AND rp.rule_date = {$websiteDateExpression}",
+            ['coa' => $this->_getConfigurableOptionAggregateTable()],
+            "coa.parent_id = {$parentExpression}"
+                . ' AND coa.child_id = ci.entity_id'
+                . ' AND coa.customer_group_id = ci.customer_group_id'
+                . ' AND coa.website_id = ci.website_id',
             [],
         );
 
         return (string) $write->getCheckSql(
-            'rp.rule_price IS NOT NULL AND rp.rule_price < ci.final_price',
-            'rp.rule_price',
+            'coa.price IS NOT NULL',
+            'coa.price',
             'ci.final_price',
         );
     }
@@ -540,7 +634,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         return $helper->getWriteConnection();
     }
 
-    protected function getMirror(): MM_ConfigurableChildPrice_Model_ParentPriceMirror
+    protected function getMirror(): MM_ConfigurableChildPrice_Service_Parent_Price_Mirror
     {
         $mirror = Mage::getService('configurablechildprice/parent_price_mirror');
         if (!$mirror instanceof MM_ConfigurableChildPrice_Service_Parent_Price_Mirror) {

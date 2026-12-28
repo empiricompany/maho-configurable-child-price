@@ -11,6 +11,8 @@ declare(strict_types=1);
 /**
  * @phpstan-type ChildPrice array{final: float, regular: float, raw_final: float}
  * @phpstan-type VariantPrice array{final: float, regular: float, raw_final: float, attributes: array<string, int|string>}
+ * @phpstan-type ParentCatalogRule array{price: float, end_date: ?string}
+ * @phpstan-type ParentRuleStep array{operator: string, amount: float, stop: bool, end_date: ?string}
  */
 class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Mage_Catalog_Model_Product_Type_Configurable_Price
 {
@@ -21,8 +23,20 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
      */
     private static array $processingParentIds = [];
 
-    /** @var \WeakMap<Mage_Catalog_Model_Product, array<string, mixed>>|null */
-    private static ?\WeakMap $priceCache = null;
+    /** @var \WeakMap<Mage_Catalog_Model_Product, array<string, list<Mage_Catalog_Model_Product>>>|null */
+    private static ?\WeakMap $childrenCache = null;
+
+    /** @var \WeakMap<Mage_Catalog_Model_Product, array<string, array<int, ChildPrice>>>|null */
+    private static ?\WeakMap $childPricesCache = null;
+
+    /** @var \WeakMap<Mage_Catalog_Model_Product, array<string, ChildPrice|false>>|null */
+    private static ?\WeakMap $fromPriceCache = null;
+
+    /** @var \WeakMap<Mage_Catalog_Model_Product, array<string, array<int, VariantPrice>>>|null */
+    private static ?\WeakMap $variantPricesCache = null;
+
+    /** @var \WeakMap<Mage_Catalog_Model_Product, array<string, list<ParentRuleStep>>>|null */
+    private static ?\WeakMap $parentRulesCache = null;
 
     #[\Override]
     public function getFinalPrice(?float $qty, Mage_Catalog_Model_Product $product): float
@@ -37,13 +51,14 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
 
         $child = $this->getSelectedChild($product, !$this->isQuoteItemProduct($product));
         if ($child !== null) {
-            $base = $this->calculateRawChildFinalPrice($product, $child, $qty);
-            $base = $this->applyParentCatalogRule($product, $base, $qty, $product);
+            $raw = $this->calculateRawChildFinalPrice($product, $child, $qty);
+            $rulePrice = $this->applyParentCatalogRule($product, (float) ($child->getPrice() ?? 0.0))['price'];
+            $base = min($raw, $rulePrice);
         } else {
             $from = $this->getFromPrice($product, $qty);
             $base = $from !== null
                 ? (float) $from['final']
-                : $this->applyParentCatalogRule($product, 0.0, $qty, $product);
+                : $this->applyParentCatalogRule($product, 0.0)['price'];
         }
 
         $product->setFinalPrice($base);
@@ -207,10 +222,9 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         }
 
         $cacheKey = $this->cacheKey($parent, 'children', null, $availableOnly);
-        [$cached, $value] = $this->getCached($parent, $cacheKey);
-        if ($cached && is_array($value)) {
-            /** @var list<Mage_Catalog_Model_Product> $value */
-            return $value;
+        $cached = $this->getCachedChildren($parent, $cacheKey);
+        if ($cached !== null) {
+            return $cached;
         }
 
         $store = $this->resolveStore($parent);
@@ -252,7 +266,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             }
             $children[] = $child;
         }
-        $this->setCached($parent, $cacheKey, $children);
+        $this->setCachedChildren($parent, $cacheKey, $children);
         return $children;
     }
 
@@ -276,9 +290,9 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             return [];
         }
         $cacheKey = $this->cacheKey($parent, 'child_prices', $qty, $availableOnly);
-        [$cached, $value] = $this->getCached($parent, $cacheKey);
-        if ($cached && is_array($value)) {
-            return $value;
+        $cached = $this->getCachedChildPrices($parent, $cacheKey);
+        if ($cached !== null) {
+            return $cached;
         }
         if ($parentId > 0) {
             self::$processingParentIds[$parentId] = true;
@@ -289,7 +303,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             foreach ($this->getChildren($parent, $availableOnly) as $child) {
                 $prices[(int) $child->getId()] = $this->calculateChildPrice($parent, $child, $qty);
             }
-            $this->setCached($parent, $cacheKey, $prices);
+            $this->setCachedChildPrices($parent, $cacheKey, $prices);
             return $prices;
         } finally {
             if ($parentId > 0) {
@@ -304,16 +318,18 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
     public function getFromPrice(Mage_Catalog_Model_Product $parent, ?float $qty = null): ?array
     {
         $cacheKey = $this->cacheKey($parent, 'from_price', $qty);
-        [$cached, $value] = $this->getCached($parent, $cacheKey);
-        if ($cached) {
-            /** @var ChildPrice|null $value */
-            return $value;
+        $cached = $this->getCachedFromPrice($parent, $cacheKey);
+        if ($cached === false) {
+            return null;
+        }
+        if ($cached !== null) {
+            return $cached;
         }
 
         $children = $this->getChildren($parent);
         $prices = $this->getChildPrices($parent, $qty);
         if ($prices === []) {
-            $this->setCached($parent, $cacheKey, null);
+            $this->setCachedFromPrice($parent, $cacheKey, false);
             return null;
         }
 
@@ -352,7 +368,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
                 $bestId = $childId;
             }
         }
-        $this->setCached($parent, $cacheKey, $best);
+        $this->setCachedFromPrice($parent, $cacheKey, $best ?? false);
         return $best;
     }
 
@@ -362,14 +378,14 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
     public function getVariantPriceMap(Mage_Catalog_Model_Product $parent): array
     {
         $cacheKey = $this->cacheKey($parent, 'variant_map');
-        [$cached, $value] = $this->getCached($parent, $cacheKey);
-        if ($cached && is_array($value)) {
-            return $value;
+        $cached = $this->getCachedVariantPrices($parent, $cacheKey);
+        if ($cached !== null) {
+            return $cached;
         }
 
         $prices = $this->getChildPrices($parent);
         if ($prices === []) {
-            $this->setCached($parent, $cacheKey, []);
+            $this->setCachedVariantPrices($parent, $cacheKey, []);
             return [];
         }
 
@@ -404,7 +420,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
                 'attributes' => $attributes,
             ];
         }
-        $this->setCached($parent, $cacheKey, $variants);
+        $this->setCachedVariantPrices($parent, $cacheKey, $variants);
         return $variants;
     }
 
@@ -425,65 +441,101 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
     }
 
     /**
-     * Active parent catalog rule row for the parent product, with its end date when present.
+     * Compute the parent catalog rule price for a child base price.
      *
-     * @return array{price: float, end_date: ?string}|null
+     * @return ParentCatalogRule
      */
-    public function getParentCatalogRuleData(Mage_Catalog_Model_Product $parent): ?array
+    public function applyParentCatalogRule(Mage_Catalog_Model_Product $parent, float $price): array
     {
-        $parentId = (int) $parent->getId();
-        if ($parentId <= 0) {
-            return null;
-        }
-
-        $customerGroupId = $parent->getCustomerGroupId();
-        if ($customerGroupId === null) {
-            /** @var Mage_Customer_Helper_Data $customerHelper */
-            $customerHelper = Mage::helper('customer');
-            $customerGroupId = (int) $customerHelper->getCurrentGroupId();
-        }
-        $cacheKey = $this->cacheKey($parent, 'catalog_rule', null) . '|' . (int) $customerGroupId;
-        [$cached, $value] = $this->getCached($parent, $cacheKey);
-        if ($cached) {
-            /** @var array{price: float, end_date: ?string}|null $value */
-            return $value;
+        $price = max(0.0, $price);
+        if ((int) $parent->getId() <= 0) {
+            return ['price' => $price, 'end_date' => null];
         }
 
         $store = $this->resolveStore($parent);
         if ($store === null) {
-            $this->setCached($parent, $cacheKey, null);
-            return null;
+            return ['price' => $price, 'end_date' => null];
         }
         $websiteId = (int) $store->getWebsiteId();
         if ($websiteId <= 0) {
-            $this->setCached($parent, $cacheKey, null);
-            return null;
+            return ['price' => $price, 'end_date' => null];
         }
 
-        $locale = Mage::app()->getLocale();
-        $date = (string) $locale->formatDateForDb($locale->utcToStore($store), false);
-        /** @var Mage_CatalogRule_Model_Resource_Rule_Product_Price_Collection $collection */
-        $collection = Mage::getResourceModel('catalogrule/rule_product_price_collection');
-        $collection->addFieldToFilter('rule_date', $date)
-            ->addFieldToFilter('website_id', $websiteId)
-            ->addFieldToFilter('customer_group_id', (int) $customerGroupId)
-            ->addFieldToFilter('product_id', $parentId)
-            ->setPageSize(1);
-        $row = $collection->getFirstItem();
-        if (!$row || !$row->getId() || $row->getData('rule_price') === null) {
-            $this->setCached($parent, $cacheKey, null);
-            return null;
+        $customerGroupId = $this->resolveCustomerGroupId($parent);
+        $rules = $this->getParentCatalogRules($parent, $store, $websiteId, $customerGroupId);
+        if ($rules === []) {
+            return ['price' => $price, 'end_date' => null];
         }
 
-        $endDate = $row->getData('earliest_end_date');
-        $result = [
-            'price' => (float) $row->getData('rule_price'),
-            'end_date' => is_string($endDate) && $endDate !== '' && !str_starts_with($endDate, '0000')
-                ? substr($endDate, 0, 10)
-                : null,
-        ];
-        $this->setCached($parent, $cacheKey, $result);
-        return $result;
+        $effective = $price;
+        $endDate = null;
+        foreach ($rules as $rule) {
+            $next = max(0.0, (float) Mage::helper('catalogrule')->calcPriceRule(
+                $rule['operator'],
+                $rule['amount'],
+                $effective,
+            ));
+            if ($next < $effective - 0.00005 && $rule['end_date'] !== null) {
+                $endDate = $endDate === null ? $rule['end_date'] : min($endDate, $rule['end_date']);
+            }
+            $effective = $next;
+            if ($rule['stop']) {
+                break;
+            }
+        }
+
+        return ['price' => $effective, 'end_date' => $endDate];
+    }
+
+    /**
+     * @return list<ParentRuleStep>
+     */
+    private function getParentCatalogRules(
+        Mage_Catalog_Model_Product $parent,
+        Mage_Core_Model_Store $store,
+        int $websiteId,
+        int $customerGroupId,
+    ): array {
+        $cacheKey = $this->cacheKey($parent, 'parent_rules');
+        $cached = $this->getCachedParentRules($parent, $cacheKey);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        $timestamp = Mage::app()->getLocale()->utcToStore($store)->getTimestamp();
+        /** @var Mage_CatalogRule_Model_Resource_Rule $resource */
+        $resource = Mage::getResourceSingleton('catalogrule/rule');
+        $rows = $resource->getRulesFromProduct(
+            $timestamp,
+            $websiteId,
+            $customerGroupId,
+            (int) $parent->getId(),
+        );
+
+        $steps = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $endDate = null;
+            $ruleId = (int) ($row['rule_id'] ?? 0);
+            if ($ruleId > 0) {
+                $rule = Mage::getModel('catalogrule/rule')->load($ruleId);
+                $toDate = $rule->getId() ? (string) $rule->getToDate() : '';
+                if ($toDate !== '' && !str_starts_with($toDate, '0000')) {
+                    $endDate = substr($toDate, 0, 10);
+                }
+            }
+            $steps[] = [
+                'operator' => (string) ($row['action_operator'] ?? ''),
+                'amount' => (float) ($row['action_amount'] ?? 0.0),
+                'stop' => (bool) ($row['action_stop'] ?? false),
+                'end_date' => $endDate,
+            ];
+        }
+        $this->setCachedParentRules($parent, $cacheKey, $steps);
+
+        return $steps;
     }
 
     /**
@@ -495,9 +547,9 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         ?float $qty = null,
     ): float {
         $finalPrice = $this->calculateRawChildFinalPrice($parent, $child, $qty);
-        $finalPrice = $this->applyParentCatalogRule($parent, $finalPrice, $qty);
+        $rulePrice = $this->applyParentCatalogRule($parent, (float) ($child->getPrice() ?? 0.0))['price'];
 
-        return max(0.0, $finalPrice);
+        return max(0.0, min($finalPrice, $rulePrice));
     }
 
     private function calculateRawChildFinalPrice(
@@ -511,23 +563,6 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         return (float) $child->getFinalPrice($qty);
     }
 
-    private function applyParentCatalogRule(
-        Mage_Catalog_Model_Product $parent,
-        float $childFinal,
-        ?float $qty = null,
-        ?Mage_Catalog_Model_Product $target = null,
-    ): float {
-        $pricedProduct = $target ?? clone $parent;
-        $pricedProduct->setFinalPrice($childFinal);
-        Mage::dispatchEvent('catalog_product_get_final_price', [
-            'product' => $pricedProduct,
-            'qty' => $qty,
-        ]);
-        $final = $pricedProduct->getData('final_price');
-
-        return $final === null ? $childFinal : (float) $final;
-    }
-
     /**
      * @return ChildPrice
      */
@@ -537,10 +572,12 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         ?float $qty,
     ): array {
         $rawFinal = $this->calculateRawChildFinalPrice($parent, $child, $qty);
-        $final = max(0.0, $this->applyParentCatalogRule($parent, $rawFinal, $qty));
+        $regular = (float) ($child->getPrice() ?? 0.0);
+        $rulePrice = $this->applyParentCatalogRule($parent, $regular)['price'];
+        $final = max(0.0, min($rawFinal, $rulePrice));
         return [
             'final' => $final,
-            'regular' => (float) ($child->getPrice() ?? 0.0),
+            'regular' => $regular,
             'raw_final' => max(0.0, $rawFinal),
         ];
     }
@@ -568,39 +605,151 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         return null;
     }
 
+    private function resolveCustomerGroupId(Mage_Catalog_Model_Product $parent): int
+    {
+        $customerGroupId = $parent->getCustomerGroupId();
+        if ($customerGroupId !== null) {
+            return (int) $customerGroupId;
+        }
+        /** @var Mage_Customer_Helper_Data $customerHelper */
+        $customerHelper = Mage::helper('customer');
+        return (int) $customerHelper->getCurrentGroupId();
+    }
+
     private function cacheKey(
         Mage_Catalog_Model_Product $parent,
         string $name,
         ?float $qty = null,
         bool $availableOnly = false,
     ): string {
+        $store = $this->resolveStore($parent);
+
         return implode('|', [
             $name,
-            (int) $parent->getStoreId(),
-            (int) ($parent->getCustomerGroupId() ?? -1),
+            $store !== null ? (int) $store->getId() : (int) $parent->getStoreId(),
+            $store !== null ? (int) $store->getWebsiteId() : 0,
+            $this->resolveCustomerGroupId($parent),
             $qty === null ? 'n' : sprintf('%.4F', $qty),
             $availableOnly ? '1' : '0',
         ]);
     }
 
     /**
-     * @return array{0: bool, 1: mixed}
+     * @return list<Mage_Catalog_Model_Product>|null
      */
-    private function getCached(Mage_Catalog_Model_Product $parent, string $key): array
+    private function getCachedChildren(Mage_Catalog_Model_Product $parent, string $key): ?array
     {
-        if (self::$priceCache === null) {
-            return [false, null];
+        if (self::$childrenCache === null) {
+            return null;
         }
-        $cache = self::$priceCache[$parent] ?? [];
-        return array_key_exists($key, $cache) ? [true, $cache[$key]] : [false, null];
+        $cache = self::$childrenCache[$parent] ?? [];
+        return array_key_exists($key, $cache) ? $cache[$key] : null;
     }
 
-    private function setCached(Mage_Catalog_Model_Product $parent, string $key, mixed $value): void
+    /**
+     * @param list<Mage_Catalog_Model_Product> $children
+     */
+    private function setCachedChildren(Mage_Catalog_Model_Product $parent, string $key, array $children): void
     {
-        self::$priceCache ??= new \WeakMap();
-        $cache = self::$priceCache[$parent] ?? [];
-        $cache[$key] = $value;
-        self::$priceCache[$parent] = $cache;
+        self::$childrenCache ??= new \WeakMap();
+        $cache = self::$childrenCache[$parent] ?? [];
+        $cache[$key] = $children;
+        self::$childrenCache[$parent] = $cache;
+    }
+
+    /**
+     * @return array<int, ChildPrice>|null
+     */
+    private function getCachedChildPrices(Mage_Catalog_Model_Product $parent, string $key): ?array
+    {
+        if (self::$childPricesCache === null) {
+            return null;
+        }
+        $cache = self::$childPricesCache[$parent] ?? [];
+        return array_key_exists($key, $cache) ? $cache[$key] : null;
+    }
+
+    /**
+     * @param array<int, ChildPrice> $prices
+     */
+    private function setCachedChildPrices(Mage_Catalog_Model_Product $parent, string $key, array $prices): void
+    {
+        self::$childPricesCache ??= new \WeakMap();
+        $cache = self::$childPricesCache[$parent] ?? [];
+        $cache[$key] = $prices;
+        self::$childPricesCache[$parent] = $cache;
+    }
+
+    /**
+     * @return ChildPrice|false|null false when the absence of a From price is cached
+     */
+    private function getCachedFromPrice(Mage_Catalog_Model_Product $parent, string $key): array|false|null
+    {
+        if (self::$fromPriceCache === null) {
+            return null;
+        }
+        $cache = self::$fromPriceCache[$parent] ?? [];
+        return array_key_exists($key, $cache) ? $cache[$key] : null;
+    }
+
+    /**
+     * @param ChildPrice|false $price
+     */
+    private function setCachedFromPrice(
+        Mage_Catalog_Model_Product $parent,
+        string $key,
+        array|false $price,
+    ): void {
+        self::$fromPriceCache ??= new \WeakMap();
+        $cache = self::$fromPriceCache[$parent] ?? [];
+        $cache[$key] = $price;
+        self::$fromPriceCache[$parent] = $cache;
+    }
+
+    /**
+     * @return array<int, VariantPrice>|null
+     */
+    private function getCachedVariantPrices(Mage_Catalog_Model_Product $parent, string $key): ?array
+    {
+        if (self::$variantPricesCache === null) {
+            return null;
+        }
+        $cache = self::$variantPricesCache[$parent] ?? [];
+        return array_key_exists($key, $cache) ? $cache[$key] : null;
+    }
+
+    /**
+     * @param array<int, VariantPrice> $variants
+     */
+    private function setCachedVariantPrices(Mage_Catalog_Model_Product $parent, string $key, array $variants): void
+    {
+        self::$variantPricesCache ??= new \WeakMap();
+        $cache = self::$variantPricesCache[$parent] ?? [];
+        $cache[$key] = $variants;
+        self::$variantPricesCache[$parent] = $cache;
+    }
+
+    /**
+     * @return list<ParentRuleStep>|null
+     */
+    private function getCachedParentRules(Mage_Catalog_Model_Product $parent, string $key): ?array
+    {
+        if (self::$parentRulesCache === null) {
+            return null;
+        }
+        $cache = self::$parentRulesCache[$parent] ?? [];
+        return array_key_exists($key, $cache) ? $cache[$key] : null;
+    }
+
+    /**
+     * @param list<ParentRuleStep> $rules
+     */
+    private function setCachedParentRules(Mage_Catalog_Model_Product $parent, string $key, array $rules): void
+    {
+        self::$parentRulesCache ??= new \WeakMap();
+        $cache = self::$parentRulesCache[$parent] ?? [];
+        $cache[$key] = $rules;
+        self::$parentRulesCache[$parent] = $cache;
     }
 
     private function isChildOfParent(int $parentId, int $childId): bool
