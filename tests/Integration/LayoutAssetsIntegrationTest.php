@@ -42,22 +42,19 @@ final class LayoutAssetsIntegrationTest extends ConfigurableChildPriceTestCase
         self::assertNotContains('configurablechildprice_listing', $handles);
     }
 
-    public function testCatalogListingAddsCssHandleOnlyWhenGlobalSettingIsEnabled(): void
+    public function testCatalogListingAddsCssHandleOnListingPages(): void
     {
-        $this->setGlobalEnabled(true);
-        foreach (['catalog_category_view', 'catalogsearch_result_index', 'catalog_product_compare_index'] as $actionName) {
-            $handles = $this->layoutHandlesForProduct(null, $actionName);
-            self::assertContains('configurablechildprice_listing', $handles, $actionName);
-            self::assertNotContains('configurablechildprice_product_view', $handles, $actionName);
+        foreach ([true, false] as $globalEnabled) {
+            $this->setGlobalEnabled($globalEnabled);
+            foreach (['catalog_category_view', 'catalogsearch_result_index', 'catalog_product_compare_index'] as $actionName) {
+                $handles = $this->layoutHandlesForProduct(null, $actionName);
+                self::assertContains('configurablechildprice_listing', $handles, $actionName);
+                self::assertNotContains('configurablechildprice_product_view', $handles, $actionName);
+            }
+            $handles = $this->layoutHandlesForProduct(null, 'checkout_cart_index');
+            self::assertNotContains('configurablechildprice_listing', $handles);
+            self::assertNotContains('configurablechildprice_product_view', $handles);
         }
-        $handles = $this->layoutHandlesForProduct(null, 'checkout_cart_index');
-        self::assertNotContains('configurablechildprice_listing', $handles);
-        self::assertNotContains('configurablechildprice_product_view', $handles);
-
-        $this->setGlobalEnabled(false);
-        $handles = $this->layoutHandlesForProduct(null, 'catalog_category_view');
-        self::assertNotContains('configurablechildprice_listing', $handles);
-        self::assertNotContains('configurablechildprice_product_view', $handles);
     }
 
     /**

@@ -116,13 +116,16 @@ abstract class ConfigurableChildPriceTestCase extends MahoTestCase
      *     child_b_data?: array<string, mixed>,
      *     child_c_data?: array<string, mixed>,
      *     parent_data?: array<string, mixed>,
-     *     parent_required_option_price?: float
+     *     parent_required_option_price?: float,
+     *     duplicate_child_a_price?: float,
+     *     duplicate_child_a_in_stock?: bool
      * } $options
      * @return array{
      *     parent_id: int,
      *     child_a_id: int,
      *     child_b_id: int,
      *     child_c_id?: int,
+     *     child_d_id?: int,
      *     attribute_id: int,
      *     value_a: int,
      *     value_b: int,
@@ -224,6 +227,18 @@ abstract class ConfigurableChildPriceTestCase extends MahoTestCase
             $childIds[$childC->getId()] = [];
         }
 
+        $childD = null;
+        if (isset($options['duplicate_child_a_price'])) {
+            $childD = $newProduct(
+                ProductType::TYPE_SIMPLE,
+                (float) $options['duplicate_child_a_price'],
+                'CCP child A duplicate',
+                $stockData((bool) ($options['duplicate_child_a_in_stock'] ?? true)),
+            )->setData($attributeCode, $valueA)->save();
+            $this->productIds[] = (int) $childD->getId();
+            $childIds[$childD->getId()] = [];
+        }
+
         $parentStockData = [
             'use_config_manage_stock' => 0,
             'manage_stock' => 0,
@@ -281,8 +296,142 @@ abstract class ConfigurableChildPriceTestCase extends MahoTestCase
             $result['child_c_id'] = (int) $childC->getId();
             $result['value_c'] = $valueC;
         }
+        if ($childD !== null) {
+            $result['child_d_id'] = (int) $childD->getId();
+        }
 
         return $result;
+    }
+
+    /**
+     * @return array{
+     *     parent_id: int,
+     *     color_attribute_id: int,
+     *     size_attribute_id: int,
+     *     color_values: array<string, int>,
+     *     size_values: array<string, int>,
+     *     children: array<string, array{id: int, in_stock: bool}>
+     * }
+     */
+    protected function createMatrixFixture(): array
+    {
+        $websiteId = 1;
+        $createAttribute = function (string $kind, string $label, array $optionValues): array {
+            $attributeCode = 'ccp_test_' . $kind . '_' . strtolower(substr(uniqid(), -8));
+            $this->attributeCodes[] = $attributeCode;
+            Mage::getResourceModel('catalog/setup', 'catalog_setup')->addAttribute(Product::ENTITY, $attributeCode, [
+                'type' => 'int',
+                'input' => 'select',
+                'label' => $label,
+                'global' => \Mage_Catalog_Model_Resource_Eav_Attribute::SCOPE_GLOBAL,
+                'visible' => true,
+                'is_configurable' => true,
+                'user_defined' => true,
+                'required' => false,
+                'group' => 'General',
+                'option' => ['values' => $optionValues],
+            ]);
+            Mage::getSingleton('eav/config')->clear();
+            $attribute = Mage::getSingleton('eav/config')->getAttribute(Product::ENTITY, $attributeCode);
+            return [
+                'id' => (int) $attribute->getId(),
+                'code' => $attributeCode,
+                'values' => array_map(
+                    'intval',
+                    array_column($attribute->getSource()->getAllOptions(false), 'value', 'label'),
+                ),
+            ];
+        };
+
+        $color = $createAttribute('matrix_color', 'CCP Matrix Color', ['Nero', 'Antracite', 'Blu']);
+        $size = $createAttribute('matrix_size', 'CCP Matrix Size', ['S', 'M', 'L']);
+
+        $stockData = static function (bool $inStock): array {
+            return [
+                'use_config_manage_stock' => 0,
+                'manage_stock' => 1,
+                'is_in_stock' => $inStock ? 1 : 0,
+                'qty' => $inStock ? 100 : 0,
+            ];
+        };
+        $newProduct = static function (
+            string $type,
+            float $price,
+            string $name,
+            array $productStockData,
+        ) use ($websiteId): Product {
+            return Mage::getModel('catalog/product')
+                ->setStoreId(0)
+                ->setTypeId($type)
+                ->setAttributeSetId(4)
+                ->setSku('ccp-matrix-' . uniqid())
+                ->setName($name)
+                ->setPrice($price)
+                ->setWeight(1)
+                ->setStatus(Status::STATUS_ENABLED)
+                ->setVisibility(Visibility::VISIBILITY_BOTH)
+                ->setTaxClassId(0)
+                ->setWebsiteIds([$websiteId])
+                ->setStockData($productStockData);
+        };
+
+        $combinations = [
+            ['Nero', 'S', 20.0, 10.0, true],
+            ['Nero', 'M', 30.0, 20.0, false],
+            ['Nero', 'L', 40.0, 30.0, true],
+            ['Antracite', 'S', 50.0, 40.0, true],
+            ['Antracite', 'M', 60.0, 50.0, true],
+            ['Antracite', 'L', 70.0, 60.0, true],
+            ['Blu', 'S', 80.0, 70.0, true],
+            ['Blu', 'M', 90.0, 80.0, true],
+        ];
+        $children = [];
+        $childIds = [];
+        foreach ($combinations as [$colorLabel, $sizeLabel, $price, $specialPrice, $inStock]) {
+            $child = $newProduct(
+                ProductType::TYPE_SIMPLE,
+                $price,
+                'CCP matrix ' . $colorLabel . ' ' . $sizeLabel,
+                $stockData($inStock),
+            )
+                ->setData($color['code'], $color['values'][$colorLabel])
+                ->setData($size['code'], $size['values'][$sizeLabel])
+                ->setData('special_price', $specialPrice)
+                ->setData('special_from_date', '2020-01-01 00:00:00')
+                ->setData('special_to_date', '2099-12-31 23:59:59')
+                ->save();
+            $this->productIds[] = (int) $child->getId();
+            $childIds[$child->getId()] = [];
+            $children[$colorLabel . '|' . $sizeLabel] = [
+                'id' => (int) $child->getId(),
+                'in_stock' => $inStock,
+            ];
+        }
+
+        $parent = $newProduct(
+            ProductType::TYPE_CONFIGURABLE,
+            999.0,
+            'CCP matrix parent',
+            ['use_config_manage_stock' => 0, 'manage_stock' => 0, 'is_in_stock' => 1, 'qty' => 0],
+        )
+            ->setData('configurable_child_price_mode', Helper::MODE_CHILD)
+            ->setConfigurableAttributesData([
+                ['attribute_id' => $color['id'], 'position' => 0],
+                ['attribute_id' => $size['id'], 'position' => 1],
+            ])
+            ->setCanSaveConfigurableAttributes(true)
+            ->setConfigurableProductsData($childIds)
+            ->save();
+        $this->productIds[] = (int) $parent->getId();
+
+        return [
+            'parent_id' => (int) $parent->getId(),
+            'color_attribute_id' => $color['id'],
+            'size_attribute_id' => $size['id'],
+            'color_values' => $color['values'],
+            'size_values' => $size['values'],
+            'children' => $children,
+        ];
     }
 
     protected function loadProduct(int $productId, int $storeId = 1): Product
@@ -312,12 +461,25 @@ abstract class ConfigurableChildPriceTestCase extends MahoTestCase
         float $qty = 1.0,
         int $storeId = 1,
     ): array {
+        return $this->addSelectionToQuote($parentId, [$attributeId => $valueId], $qty, $storeId);
+    }
+
+    /**
+     * @param array<int, int> $superAttribute
+     * @return array{quote: Mage_Sales_Model_Quote, item: Mage_Sales_Model_Quote_Item}
+     */
+    protected function addSelectionToQuote(
+        int $parentId,
+        array $superAttribute,
+        float $qty = 1.0,
+        int $storeId = 1,
+    ): array {
         $parent = $this->loadProduct($parentId, $storeId);
         $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
         $quote = Mage::getModel('sales/quote')->setStoreId($storeId);
         $item = $quote->addProduct($parent, new DataObject([
             'qty' => $qty,
-            'super_attribute' => [$attributeId => $valueId],
+            'super_attribute' => $superAttribute,
         ]));
         if (!is_object($item)) {
             throw new \RuntimeException('The selected child could not be added to the quote.');

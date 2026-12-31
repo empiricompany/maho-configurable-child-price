@@ -71,7 +71,6 @@ final class ModuleInstallationTest extends MahoTestCase
             \MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item::class,
             \MM_ConfigurableChildPrice_Block_Adminhtml_Product_Price_Lock::class,
             \MM_ConfigurableChildPrice_Block_Catalog_Product_Price::class,
-            \MM_ConfigurableChildPrice_Block_CatalogInventory_Qtyincrements::class,
             \MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable::class,
             \MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product::class,
         ];

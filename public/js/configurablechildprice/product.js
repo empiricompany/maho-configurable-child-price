@@ -63,11 +63,6 @@
         return [...intersection][0];
     };
 
-    const isSelectionComplete = (configInstance) => {
-        const settings = getSettings(configInstance);
-        return settings.length > 0 && settings.every((element) => element && String(element.value || '') !== '');
-    };
-
     const resolveSelection = (config, configInstance) => {
         const childId = findSelectedChildId(configInstance);
         if (childId !== null && config.childPrices && config.childPrices[childId]) {
@@ -76,9 +71,6 @@
                 entry: config.childPrices[childId],
                 isFrom: false,
             };
-        }
-        if (isSelectionComplete(configInstance)) {
-            return { id: null, entry: null, isFrom: false };
         }
         if (config.fromPrice) {
             return {
@@ -149,12 +141,10 @@
         }
     };
 
-    const findQtyInputs = () => Array.from(new Set([
-        ...document.querySelectorAll('#product_addtocart_form input[name="qty"]'),
-        ...document.querySelectorAll('form[action*="/checkout/cart/add/"] input[name="qty"]'),
-    ]));
+    const findQtyInputs = () => Array.from(document.querySelectorAll('#product_addtocart_form input[name="qty"]'));
 
     const formatQtyNumber = (value) => String(Math.round(value * 10000) / 10000);
+    const qtyInputStates = new WeakMap();
 
     let preferredQty = null;
     let fallbackQty = 1;
@@ -164,7 +154,7 @@
     const rememberTypedQty = (event) => {
         const target = event.target;
         if (!(target instanceof Element)
-            || !target.matches('#product_addtocart_form input[name="qty"], form[action*="/checkout/cart/add/"] input[name="qty"]')
+            || !target.matches('#product_addtocart_form input[name="qty"]')
         ) {
             return;
         }
@@ -192,6 +182,11 @@
         if (existing) {
             return existing;
         }
+        const serverNotice = document.querySelector('#product_addtocart_form .add-to-cart-wrapper .product-pricing');
+        if (serverNotice) {
+            serverNotice.classList.add('configurablechildprice-qty-increments');
+            return serverNotice;
+        }
         const anchor = document.querySelector('#product_addtocart_form .add-to-cart');
         if (!anchor || !anchor.parentElement) {
             return null;
@@ -201,6 +196,30 @@
         notice.hidden = true;
         anchor.parentElement.insertBefore(notice, anchor);
         return notice;
+    };
+
+    const rememberQtyInputState = (input) => {
+        if (qtyInputStates.has(input)) {
+            return qtyInputStates.get(input);
+        }
+        const state = {
+            step: input.getAttribute('step'),
+            min: input.getAttribute('min'),
+            data: input.getAttribute('data-qty-increments'),
+        };
+        qtyInputStates.set(input, state);
+        return state;
+    };
+
+    const restoreQtyInputState = (input) => {
+        const state = rememberQtyInputState(input);
+        for (const [attribute, value] of [['step', state.step], ['min', state.min], ['data-qty-increments', state.data]]) {
+            if (value === null) {
+                input.removeAttribute(attribute);
+            } else {
+                input.setAttribute(attribute, value);
+            }
+        }
     };
 
     const updateQtyIncrements = (selection, config) => {
@@ -214,9 +233,7 @@
         if (!Number.isFinite(increments) || increments <= 0) {
             const restoredQty = formatQtyNumber(preferredQty ?? fallbackQty);
             inputs.forEach((input) => {
-                input.removeAttribute('step');
-                input.removeAttribute('min');
-                input.removeAttribute('data-qty-increments');
+                restoreQtyInputState(input);
                 input.value = restoredQty;
             });
             if (notice) {
@@ -232,6 +249,7 @@
         const adjustedQty = Math.max(increments, multiple);
 
         inputs.forEach((input) => {
+            rememberQtyInputState(input);
             input.setAttribute('step', formattedIncrements);
             input.setAttribute('min', formattedIncrements);
             input.setAttribute('data-qty-increments', formattedIncrements);
@@ -260,7 +278,7 @@
         }
     };
 
-    const updatePriceBoxes = (config, optionsPrice, selection) => {
+    const updatePriceBoxes = (config, selection) => {
         const boxes = findPriceBoxes(config.productId);
         const priceHtml = selection.entry && typeof selection.entry.priceHtml === 'string'
             ? selection.entry.priceHtml.trim()
@@ -290,9 +308,7 @@
                 }
             });
         }
-        const updatedBoxes = findPriceBoxes(config.productId);
-        updateTierPrices(selection, config, updatedBoxes);
-        return updatedBoxes;
+        updateTierPrices(selection, config, findPriceBoxes(config.productId));
     };
 
     const isOptionConfigEntry = (value) => value !== null
@@ -473,7 +489,7 @@
                 window.opConfig.reloadPrice();
             }
 
-            const boxes = updatePriceBoxes(config, optionsPrice, selection);
+            updatePriceBoxes(config, selection);
             updateQtyIncrements(selection, config);
             optionsPrice.reload();
             notifyProductFormChanged();

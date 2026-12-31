@@ -82,34 +82,20 @@ class MM_ConfigurableChildPrice_Helper_ConfigurableSwatches_ListPrice extends Ma
                     continue;
                 }
 
-                $best = null;
-                $bestId = 0;
+                $matchingIds = [];
+                $availableIds = [];
                 foreach ($variantMap as $childId => $variant) {
                     $childValue = $variant['attributes'][$attributeCode] ?? null;
                     if ($childValue === null || (string) $childValue !== $valueIndex) {
                         continue;
                     }
-                    $price = [
-                        'final' => $variant['final'],
-                        'regular' => $variant['regular'],
-                    ];
-                    if ($best === null) {
-                        $best = $price;
-                        $bestId = (int) $childId;
-                        continue;
-                    }
-                    $compare = round($price['final'], 4) <=> round($best['final'], 4);
-                    if ($compare === 0) {
-                        $compare = round($price['regular'], 4) <=> round($best['regular'], 4);
-                    }
-                    if ($compare === 0) {
-                        $compare = (int) $childId <=> $bestId;
-                    }
-                    if ($compare < 0) {
-                        $best = $price;
-                        $bestId = (int) $childId;
+                    $matchingIds[] = (int) $childId;
+                    if ($variant['available']) {
+                        $availableIds[] = (int) $childId;
                     }
                 }
+                $candidateIds = $availableIds !== [] ? $availableIds : $matchingIds;
+                $best = $priceModel->getCheapestPrice($variantMap, $candidateIds);
 
                 $final = $best !== null
                     ? $compositeHelper->convertPrice($best['final'], true, $storeId)

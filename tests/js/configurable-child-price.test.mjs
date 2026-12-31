@@ -30,6 +30,7 @@ function createProductHarness(options = {}) {
         },
     };
     const qtyInputs = options.qtyInputs ?? [];
+    const foreignQtyInputs = options.foreignQtyInputs ?? [];
     const noticeAnchor = options.noticeAnchor ?? null;
     const createdElements = [];
     const optionsPrice = {
@@ -72,8 +73,11 @@ function createProductHarness(options = {}) {
             return null;
         },
         querySelectorAll(selector) {
-            if (selector.includes('input[name="qty"]')) {
+            if (selector === '#product_addtocart_form input[name="qty"]') {
                 return qtyInputs;
+            }
+            if (selector.includes('form[action*="/checkout/cart/add/"]') && selector.includes('input[name="qty"]')) {
+                return foreignQtyInputs;
             }
             return [];
         },
@@ -164,16 +168,77 @@ test('reloadPrice uses the From price while the selection is incomplete', () => 
     assert.equal(harness.optionsPrice.productOldPrice, 10);
 });
 
-test('reloadPrice keeps the previous price when a complete selection has no allowed child', () => {
+test('reloadPrice falls back to the From price when a complete selection has no allowed child', () => {
     const harness = createProductHarness();
     const instance = productInstance('99');
 
     const price = harness.sandbox.Product.Config.prototype.reloadPrice.call(instance);
 
-    assert.equal(price, 0);
-    assert.equal(harness.optionsPrice.productPrice, 0);
-    assert.equal(harness.optionsPrice.reloads, 0);
-    assert.deepEqual(harness.formEvents, []);
+    assert.equal(price, 9);
+    assert.equal(harness.optionsPrice.productPrice, 9);
+    assert.equal(harness.optionsPrice.productOldPrice, 10);
+    assert.equal(harness.optionsPrice.reloads, 1);
+    assert.deepEqual(harness.formEvents, ['change']);
+});
+
+test('reloadPrice resolves a two-attribute selection and falls back to From for a missing combination', () => {
+    const harness = createProductHarness();
+    const instance = productInstance('10', {
+        attributes: {
+            5: {
+                options: [
+                    { id: '10', products: ['201'] },
+                    { id: '20', products: ['202'] },
+                ],
+            },
+            6: {
+                options: [
+                    { id: '30', products: ['201'] },
+                    { id: '31', products: ['202'] },
+                ],
+            },
+        },
+        childPrices: {
+            201: { price: '10.0000', oldPrice: '20.0000' },
+            202: { price: '50.0000', oldPrice: '60.0000' },
+        },
+        fromPrice: { price: '10.0000', oldPrice: '20.0000' },
+    });
+    instance.settings = [
+        { config: { id: 5 }, value: '10' },
+        { config: { id: 6 }, value: '30' },
+    ];
+
+    let price = harness.sandbox.Product.Config.prototype.reloadPrice.call(instance);
+    assert.equal(price, 10);
+    assert.equal(harness.optionsPrice.productPrice, 10);
+    assert.equal(harness.optionsPrice.productOldPrice, 20);
+
+    instance.settings = [
+        { config: { id: 5 }, value: '20' },
+        { config: { id: 6 }, value: '30' },
+    ];
+    price = harness.sandbox.Product.Config.prototype.reloadPrice.call(instance);
+    assert.equal(price, 10);
+    assert.equal(harness.optionsPrice.productPrice, 10);
+    assert.equal(harness.optionsPrice.productOldPrice, 20);
+
+    instance.settings = [
+        { config: { id: 5 }, value: '20' },
+        { config: { id: 6 }, value: '' },
+    ];
+    price = harness.sandbox.Product.Config.prototype.reloadPrice.call(instance);
+    assert.equal(price, 10);
+    assert.equal(harness.optionsPrice.productPrice, 10);
+
+    instance.settings = [
+        { config: { id: 5 }, value: '20' },
+        { config: { id: 6 }, value: '31' },
+    ];
+    price = harness.sandbox.Product.Config.prototype.reloadPrice.call(instance);
+    assert.equal(price, 50);
+    assert.equal(harness.optionsPrice.productPrice, 50);
+    assert.equal(harness.optionsPrice.productOldPrice, 60);
 });
 
 test('reloadPrice delegates to the original implementation without child prices', () => {
@@ -190,6 +255,9 @@ test('reloadPrice applies and clears the selected child quantity increments', ()
     const attrs = {};
     const qtyInput = {
         value: '1',
+        getAttribute(name) {
+            return Object.hasOwn(attrs, name) ? attrs[name] : null;
+        },
         setAttribute(name, value) {
             attrs[name] = String(value);
         },
@@ -197,9 +265,26 @@ test('reloadPrice applies and clears the selected child quantity increments', ()
             delete attrs[name];
         },
     };
+    const foreignAttrs = {};
+    const foreignQtyInput = {
+        value: '1',
+        getAttribute(name) {
+            return Object.hasOwn(foreignAttrs, name) ? foreignAttrs[name] : null;
+        },
+        setAttribute(name, value) {
+            foreignAttrs[name] = String(value);
+        },
+        removeAttribute(name) {
+            delete foreignAttrs[name];
+        },
+    };
     const container = { inserted: [], insertBefore(element, anchor) { this.inserted.push({ element, anchor }); } };
     const anchor = { parentElement: container };
-    const harness = createProductHarness({ qtyInputs: [qtyInput], noticeAnchor: anchor });
+    const harness = createProductHarness({
+        qtyInputs: [qtyInput],
+        foreignQtyInputs: [foreignQtyInput],
+        noticeAnchor: anchor,
+    });
 
     const childWithIncrements = productInstance('20', {
         labels: { qtyIncrements: 'Increments of %s.' },
@@ -212,6 +297,8 @@ test('reloadPrice applies and clears the selected child quantity increments', ()
     assert.equal(attrs.step, '2');
     assert.equal(attrs.min, '2');
     assert.equal(attrs['data-qty-increments'], '2');
+    assert.equal(foreignQtyInput.value, '1');
+    assert.deepEqual(foreignAttrs, {});
     assert.equal(container.inserted.length, 1);
     assert.equal(container.inserted[0].anchor, anchor);
     assert.equal(container.inserted[0].element.hidden, false);
@@ -225,6 +312,36 @@ test('reloadPrice applies and clears the selected child quantity increments', ()
     assert.equal('data-qty-increments' in attrs, false);
     assert.equal(container.inserted[0].element.hidden, true);
     assert.equal(container.inserted[0].element.textContent, '');
+});
+
+test('reloadPrice restores the original quantity input attributes after increments', () => {
+    const attrs = { step: '5', min: '5' };
+    const qtyInput = {
+        value: '5',
+        getAttribute(name) {
+            return Object.hasOwn(attrs, name) ? attrs[name] : null;
+        },
+        setAttribute(name, value) {
+            attrs[name] = String(value);
+        },
+        removeAttribute(name) {
+            delete attrs[name];
+        },
+    };
+    const harness = createProductHarness({ qtyInputs: [qtyInput] });
+    const childWithIncrements = productInstance('20');
+    childWithIncrements.config.childPrices[202].qtyIncrements = '2';
+
+    harness.sandbox.Product.Config.prototype.reloadPrice.call(childWithIncrements);
+    assert.equal(qtyInput.value, '6');
+    assert.equal(attrs.step, '2');
+    assert.equal(attrs.min, '2');
+
+    harness.sandbox.Product.Config.prototype.reloadPrice.call(productInstance('10'));
+    assert.equal(qtyInput.value, '5');
+    assert.equal(attrs.step, '5');
+    assert.equal(attrs.min, '5');
+    assert.equal('data-qty-increments' in attrs, false);
 });
 
 class FakeClassList {
@@ -326,7 +443,7 @@ class HTMLButtonElement extends FakeNode {
     }
 }
 
-function createAdminHarness(globalEnabled, initialMode) {
+function createAdminHarness(globalEnabled, initialMode, options = {}) {
     const container = new FakeNode('div');
     const priceInput = new HTMLInputElement();
     priceInput.name = 'price';
@@ -342,8 +459,9 @@ function createAdminHarness(globalEnabled, initialMode) {
             }
         },
     };
+    const documentListeners = {};
     const document = {
-        readyState: 'complete',
+        readyState: options.readyState ?? 'complete',
         getElementById(id) {
             if (id === 'configurable_child_price_mode') {
                 return modeSelect;
@@ -353,23 +471,41 @@ function createAdminHarness(globalEnabled, initialMode) {
         querySelector() {
             return null;
         },
+        addEventListener(type, callback) {
+            documentListeners[type] = callback;
+        },
         createElement(tagName) {
             return tagName === 'input' ? new HTMLInputElement() : new FakeNode(tagName);
         },
     };
     const sandbox = {
         document,
-        configurableChildPriceAdmin: { globalEnabled },
         HTMLInputElement,
         HTMLSelectElement,
         HTMLTextAreaElement,
         HTMLButtonElement,
         console,
     };
+    if (!options.deferConfig) {
+        sandbox.configurableChildPriceAdmin = { globalEnabled };
+    }
     sandbox.window = sandbox;
     vm.runInNewContext(adminScript, sandbox, { filename: 'admin-product.js' });
 
-    return { container, priceInput, modeSelect };
+    return {
+        container,
+        priceInput,
+        modeSelect,
+        setGlobalConfig(value) {
+            sandbox.configurableChildPriceAdmin = { globalEnabled: value };
+        },
+        fireDomContentLoaded() {
+            document.readyState = 'complete';
+            if (typeof documentListeners.DOMContentLoaded === 'function') {
+                documentListeners.DOMContentLoaded();
+            }
+        },
+    };
 }
 
 test('admin lock disables price fields and mirrors their value in child mode', () => {
@@ -390,6 +526,17 @@ test('admin lock disables price fields and mirrors their value in child mode', (
 
 test('admin lock follows the global setting when the product uses the global mode', () => {
     const harness = createAdminHarness(true, '0');
+
+    assert.equal(harness.priceInput.disabled, true);
+    assert.equal(harness.container.children.filter((child) => child.type === 'hidden').length, 1);
+});
+
+test('admin lock reads the global setting after the content template initializes it', () => {
+    const harness = createAdminHarness(undefined, '0', { deferConfig: true, readyState: 'loading' });
+
+    assert.equal(harness.priceInput.disabled, false);
+    harness.setGlobalConfig(true);
+    harness.fireDomContentLoaded();
 
     assert.equal(harness.priceInput.disabled, true);
     assert.equal(harness.container.children.filter((child) => child.type === 'hidden').length, 1);

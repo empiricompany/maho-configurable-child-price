@@ -54,7 +54,7 @@ Some modules read the Price and Special Price attributes of the parent product, 
 - **Special From Date** and **Special To Date** on the parent are cleared.
 - If no enabled child exists, the parent mirrors Price `0` and an empty Special Price.
 
-The mirror is updated when a child or parent is saved, when a child stock item changes, when Product Prices is reindexed, and when the global setting is switched on. There is no background cron job: sync runs only on these actions.
+The mirror is updated when a child or parent is saved, when a child stock item changes, when Product Prices is reindexed, and when the global setting is switched on. There is no background cron job: sync runs only on these actions. With global price scope a single mirrored summary is written on the default or first assigned website; with website price scope each website receives its own summary and the default scope keeps the first website summary.
 
 The mirrored values are a display summary for modules that read parent attributes. Cart and product page prices still use the selected child, including its tier prices, customer group price and catalog price rules. Switching to **Parent Price with Option Deltas** or turning the global setting off leaves the last mirrored values as the starting parent values; the module does not store or restore a previous parent price.
 
@@ -77,13 +77,13 @@ In child price mode the price of a configurable product on a product page or in 
 Out-of-stock child options follow the store setting **Display Out of Stock Products**: when out-of-stock products are hidden, their options are not offered and the starting price uses the cheapest in-stock child. When out-of-stock products are shown, the option is still not selectable.
 
 In child price mode quantity increments come from the selected child, not from the configurable parent.
-When the selected child has **Enable Qty Increments** set with **Qty Increments** 2, the product page shows the increments message, updates the quantity field step and minimum, and sets the default quantity to a valid multiple. Switching to a child without increments restores the quantity the shopper had before the automatic adjustment, keeping a value the shopper typed themselves. The cart accepts only quantities that are multiples of 2; the parent increments setting is ignored in this mode.
+When the selected child has **Enable Qty Increments** set with **Qty Increments** 2, the product page shows the increments message, updates the quantity field step and minimum, and sets the default quantity to a valid multiple. Switching to a child without increments restores the quantity the shopper had before the automatic adjustment, keeping a value the shopper typed themselves, and restores the original quantity field attributes. The cart accepts only quantities that are multiples of 2; the parent increments setting is ignored in this mode.
 
 When the global setting and every product override are back to the parent price mode, the storefront and the price index behave as before.
 
 ## Reindexing
 
-The price index stores the lowest child list price, the lowest and highest child final prices, and the lowest child tier and group prices on the parent row.
+The price index stores the lowest child list price among the children with the lowest final price, the lowest and highest child final prices, and the lowest child tier and group prices on the parent row.
 Child saves, parent saves, import and mass actions update the parent row. A change to the global setting marks **Product Prices** for reindexing.
 Run **System > Index Management > Product Prices** or `./maho index:reindex catalog_product_price` after changing the global setting.
 

@@ -49,11 +49,6 @@ SPDX-License-Identifier: OSL-3.0
         </models>
 
         <blocks>
-            <cataloginventory>
-                <rewrite>
-                    <qtyincrements>MM_ConfigurableChildPrice_Block_CatalogInventory_Qtyincrements</qtyincrements>
-                </rewrite>
-            </cataloginventory>
             <catalog>
                 <rewrite>
                     <product_view_type_configurable>MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable</product_view_type_configurable>

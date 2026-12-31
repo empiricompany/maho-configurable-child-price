@@ -550,6 +550,36 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertEqualsWithDelta(8.0, (float) $admin->getData('special_price'), 0.0001);
     }
 
+    public function testParentPriceMirrorWithGlobalPriceScopeWritesOneSummary(): void
+    {
+        Mage::getConfig()->setNode('default/catalog/price/scope', 0);
+        Mage::app()->getStore(1)->setConfig('catalog/price/scope', 0);
+        Mage::getSingleton('eav/config')->clear();
+
+        $fixture = $this->createFixture();
+        [$websiteId] = $this->createSecondaryWebsiteStore();
+        $parentId = (int) $fixture['parent_id'];
+        foreach ([
+            $parentId => [1, $websiteId],
+            (int) $fixture['child_a_id'] => [1],
+            (int) $fixture['child_b_id'] => [1, $websiteId],
+        ] as $productId => $websiteIds) {
+            $product = Mage::getModel('catalog/product')->setStoreId(0)->load($productId);
+            $product->setWebsiteIds($websiteIds)->save();
+        }
+
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([$parentId], ['price' => 10.0, 'special_price' => null], 0);
+
+        $changed = (new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror())->syncParents([$parentId]);
+
+        self::assertNotContains($parentId, $changed);
+        $parentAdmin = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        self::assertEqualsWithDelta(10.0, (float) $parentAdmin->getPrice(), 0.0001);
+        self::assertEmpty($parentAdmin->getData('special_price'));
+    }
+
     public function testSavingChildSpecialPriceRefreshesMirroredParentPrice(): void
     {
         $fixture = $this->createFixture();

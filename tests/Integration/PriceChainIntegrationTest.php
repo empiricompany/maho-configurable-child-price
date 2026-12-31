@@ -145,6 +145,30 @@ final class PriceChainIntegrationTest extends ConfigurableChildPriceTestCase
         self::assertEqualsWithDelta(7.0, (float) $groupRow['group_price'], 0.0001);
     }
 
+    public function testSwatchPriceSkipsOutOfStockVariantSharingTheSameValue(): void
+    {
+        $fixture = $this->createFixture([
+            'duplicate_child_a_price' => 5.0,
+            'duplicate_child_a_in_stock' => false,
+        ]);
+        $parent = $this->loadProduct((int) $fixture['parent_id']);
+        $parent->setData('minimal_price', 10.0);
+        $parent->setData('list_swatch_attr_id', $fixture['attribute_id']);
+        $parent->setData('list_swatch_attr_values', [
+            $fixture['value_a'] => 'A',
+            $fixture['value_b'] => 'B',
+        ]);
+
+        Mage::helper('configurableswatches/list_price')->attachConfigurableProductChildrenPricesMapping([$parent], 1);
+
+        $swatches = $parent->getSwatchPrices();
+        self::assertIsArray($swatches);
+        self::assertArrayHasKey('a', $swatches);
+        self::assertArrayHasKey('b', $swatches);
+        self::assertEqualsWithDelta(0.0, (float) $swatches['a']['price'], 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $swatches['b']['price'], 0.0001);
+    }
+
     public function testStoreScopedSpecialPriceIsUsedInThatStoreAndItsIndex(): void
     {
         Mage::getConfig()->setNode('default/catalog/price/scope', 1);

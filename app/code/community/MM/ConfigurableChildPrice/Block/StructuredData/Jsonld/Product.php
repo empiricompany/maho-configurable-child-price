@@ -199,6 +199,12 @@ class MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product extends Maho
         Mage_Catalog_Model_Product $product,
         array $attributeCodes,
     ): array {
+        /** @var MM_ConfigurableChildPrice_Helper_Data $childPriceHelper */
+        $childPriceHelper = Mage::helper('configurablechildprice');
+        if (!$childPriceHelper->isChildPriceModeForProduct($product)) {
+            return parent::_getVariantProducts($product, $attributeCodes);
+        }
+
         $helper = Mage::helper('structureddata');
         $store = $product->getStoreId();
 

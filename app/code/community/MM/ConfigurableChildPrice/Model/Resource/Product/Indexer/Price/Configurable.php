@@ -32,11 +32,6 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             throw $e;
         }
 
-        try {
-            $this->getMirror()->syncAll();
-        } catch (\Throwable $e) {
-            Mage::logException($e);
-        }
         return $this;
     }
 
@@ -56,12 +51,6 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         $this->_applyCustomOption();
         $this->_applyChildPriceCustomOptionMax();
         $this->_movePriceDataToIndexTable();
-
-        try {
-            $this->getMirror()->syncParents(array_values(array_map(intval(...), $entityIds)));
-        } catch (\Throwable $e) {
-            Mage::logException($e);
-        }
 
         return $this;
     }
@@ -215,7 +204,12 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         $select = $write->select()
             ->from(['i' => $finalTable], [])
             ->join(['e' => $this->getTable('catalog/product')], 'e.entity_id = i.entity_id', [])
-            ->joinLeft(['coa' => $coaTable], 'coa.parent_id = i.entity_id', [])
+            ->joinLeft(
+                ['coa' => $coaTable],
+                'coa.parent_id = i.entity_id AND coa.customer_group_id = i.customer_group_id'
+                    . ' AND coa.website_id = i.website_id',
+                [],
+            )
             ->where('e.type_id = ?', $this->getTypeId())
             ->where('coa.parent_id IS NULL');
         $value = $this->_joinChildPriceModeAttribute($select, 'i.entity_id');
@@ -283,7 +277,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                 ->from(['coa' => $coaTable], [
                     'child_id' => 'coa.child_id',
                     'final_price' => 'coa.price',
-                    'base_price' => $write->getIfNullSql('coa.group_price', 'ci.price'),
+                    'base_price' => 'ci.price',
                 ])
                 ->join(
                     ['ci' => $this->getIdxTable()],
@@ -294,6 +288,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                 ->where('coa.parent_id = ?', $parentId)
                 ->where('coa.website_id = ?', $websiteId)
                 ->where('coa.customer_group_id = ?', $customerGroupId));
+            $updates = [];
             foreach ($children as $childRow) {
                 $rulePrice = (float) $childRow['base_price'];
                 foreach ($rules as $rule) {
@@ -308,20 +303,27 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                 }
                 $rawFinal = (float) $childRow['final_price'];
                 $effective = max(0.0, min($rawFinal, $rulePrice));
-                if (abs($effective - $rawFinal) <= 0.00005) {
-                    continue;
+                if (abs($effective - $rawFinal) > 0.00005) {
+                    $updates[(int) $childRow['child_id']] = $effective;
                 }
-                $write->update(
-                    $coaTable,
-                    ['price' => $effective],
-                    [
-                        'parent_id = ?' => $parentId,
-                        'child_id = ?' => (int) $childRow['child_id'],
-                        'customer_group_id = ?' => $customerGroupId,
-                        'website_id = ?' => $websiteId,
-                    ],
-                );
             }
+            if ($updates === []) {
+                continue;
+            }
+            $cases = [];
+            foreach ($updates as $childId => $effective) {
+                $cases[] = 'WHEN ' . $childId . ' THEN ' . number_format($effective, 4, '.', '');
+            }
+            $write->update(
+                $coaTable,
+                ['price' => new Maho\Db\Expr('CASE child_id ' . implode(' ', $cases) . ' ELSE price END')],
+                [
+                    'parent_id = ?' => $parentId,
+                    'customer_group_id = ?' => $customerGroupId,
+                    'website_id = ?' => $websiteId,
+                    'child_id IN (?)' => array_keys($updates),
+                ],
+            );
         }
 
         return $this;
@@ -634,15 +636,6 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         return $helper->getWriteConnection();
     }
 
-    protected function getMirror(): MM_ConfigurableChildPrice_Service_Parent_Price_Mirror
-    {
-        $mirror = Mage::getService('configurablechildprice/parent_price_mirror');
-        if (!$mirror instanceof MM_ConfigurableChildPrice_Service_Parent_Price_Mirror) {
-            throw new \RuntimeException('The parent price mirror service is not available.');
-        }
-        return $mirror;
-    }
-
     protected function _childPriceModeCondition(string $valueExpression): string
     {
         if (Mage::helper('configurablechildprice')->isEnabled()) {
@@ -650,14 +643,5 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                 . MM_ConfigurableChildPrice_Helper_Data::MODE_PARENT . ')';
         }
         return "{$valueExpression} = " . MM_ConfigurableChildPrice_Helper_Data::MODE_CHILD;
-    }
-
-    protected function _parentPriceModeCondition(string $valueExpression): string
-    {
-        if (Mage::helper('configurablechildprice')->isEnabled()) {
-            return "{$valueExpression} = " . MM_ConfigurableChildPrice_Helper_Data::MODE_PARENT;
-        }
-        return "({$valueExpression} IS NULL OR {$valueExpression} <> "
-            . MM_ConfigurableChildPrice_Helper_Data::MODE_CHILD . ')';
     }
 }

@@ -15,6 +15,30 @@ class MM_ConfigurableChildPrice_Model_Observer
 
     private static ?string $enabledBeforeConfigSave = null;
 
+    #[Maho\Config\Observer('catalog_product_collection_load_after')]
+    public function preloadProductModes(Maho\Event\Observer $observer): void
+    {
+        try {
+            $collection = $observer->getEvent()?->getCollection();
+            if (!$collection instanceof Mage_Catalog_Model_Resource_Product_Collection) {
+                return;
+            }
+            $ids = [];
+            foreach ($collection as $product) {
+                if ($product->getTypeId() === Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE) {
+                    $ids[] = (int) $product->getId();
+                }
+            }
+            if ($ids !== []) {
+                /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
+                $helper = Mage::helper('configurablechildprice');
+                $helper->preloadProductModes($ids);
+            }
+        } catch (\Throwable $e) {
+            Mage::logException($e);
+        }
+    }
+
     #[Maho\Config\Observer('catalog_product_save_commit_after')]
     public function cleanParentCacheAfterSave(Maho\Event\Observer $observer): void
     {
@@ -114,6 +138,31 @@ class MM_ConfigurableChildPrice_Model_Observer
         }
     }
 
+    #[Maho\Config\Observer('catalog_product_index_price_update_after')]
+    public function syncParentPricesAfterPriceIndex(Maho\Event\Observer $observer): void
+    {
+        try {
+            $event = $observer->getEvent();
+            if ($event === null) {
+                return;
+            }
+            $entityIds = $event->getEntityIds();
+            if ($entityIds === null) {
+                $this->getMirror()->syncAll();
+                return;
+            }
+            if (!is_array($entityIds) || $entityIds === []) {
+                return;
+            }
+            $parentIds = $this->filterChildModeParentIds(array_values(array_unique(array_map(intval(...), $entityIds))));
+            if ($parentIds !== []) {
+                $this->getMirror()->syncParents($parentIds);
+            }
+        } catch (\Throwable $e) {
+            Mage::logException($e);
+        }
+    }
+
     #[Maho\Config\Observer('controller_action_predispatch_adminhtml_system_config_save', area: 'adminhtml')]
     public function captureEnabledBeforeConfigSave(Maho\Event\Observer $observer): void
     {
@@ -175,8 +224,7 @@ class MM_ConfigurableChildPrice_Model_Observer
             }
 
             $action = $event->getAction();
-            if ($helper->isEnabled()
-                && $action instanceof Mage_Core_Controller_Varien_Action
+            if ($action instanceof Mage_Core_Controller_Varien_Action
                 && in_array($action->getFullActionName(), [
                     'catalog_category_view',
                     'catalogsearch_result_index',

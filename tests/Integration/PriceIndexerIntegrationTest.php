@@ -60,6 +60,66 @@ final class PriceIndexerIntegrationTest extends ConfigurableChildPriceTestCase
         self::assertEqualsWithDelta(7.0, (float) $group['group_price'], 0.0001);
     }
 
+    public function testParentCatalogRuleUsesChildListPriceWhenChildHasGroupPrice(): void
+    {
+        $fixture = $this->createFixture([
+            'child_a_data' => [
+                'group_price' => [['website_id' => 0, 'cust_group' => 1, 'price' => 7.0]],
+            ],
+            'child_b_data' => [
+                'group_price' => [['website_id' => 0, 'cust_group' => 1, 'price' => 15.0]],
+            ],
+        ]);
+        $parentId = (int) $fixture['parent_id'];
+        $this->createDatedParentCatalogRule($parentId, '2020-01-01', '2099-12-31', 10.0, [1]);
+        $indexer = Mage::getResourceSingleton('catalog/product_indexer_price');
+
+        foreach (['partial', 'full'] as $mode) {
+            if ($mode === 'partial') {
+                $indexer->reindexProductIds([$parentId]);
+            } else {
+                $indexer->reindexAll();
+            }
+            $row = $this->priceIndexRow($parentId, 1, 1);
+            self::assertEqualsWithDelta(10.0, (float) $row['price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(7.0, (float) $row['final_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(7.0, (float) $row['min_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(15.0, (float) $row['max_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(7.0, (float) $row['group_price'], 0.0001, $mode);
+        }
+
+        $parent = $this->loadProduct($parentId);
+        $parent->setCustomerGroupId(1);
+        $priceModel = $this->childPriceModel($parent);
+        $childPrices = $priceModel->getChildPrices($parent);
+        self::assertEqualsWithDelta(7.0, (float) $childPrices[$fixture['child_a_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(15.0, (float) $childPrices[$fixture['child_b_id']]['final'], 0.0001);
+        $childA = $this->loadProduct((int) $fixture['child_a_id']);
+        self::assertEqualsWithDelta(7.0, $priceModel->getEffectiveChildFinalPrice($parent, $childA), 0.0001);
+    }
+
+    public function testParentWithoutEligibleChildrenOnOneWebsiteIsRemovedFromThatWebsiteIndex(): void
+    {
+        $fixture = $this->createFixture();
+        [$websiteId] = $this->createSecondaryWebsiteStore();
+        $parentId = (int) $fixture['parent_id'];
+        $parent = $this->loadProduct($parentId, 0);
+        $parent->setWebsiteIds([1, $websiteId])->save();
+
+        Mage::getResourceSingleton('catalog/product_indexer_price')->reindexAll();
+
+        $websiteOneRow = $this->priceIndexRow($parentId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
+        self::assertEqualsWithDelta(10.0, (float) $websiteOneRow['final_price'], 0.0001);
+        $websiteTwoRow = $this->adapter()->fetchRow(
+            $this->adapter()->select()
+                ->from($this->table('catalog/product_index_price'))
+                ->where('entity_id = ?', $parentId)
+                ->where('website_id = ?', $websiteId)
+                ->where('customer_group_id = ?', CustomerGroup::NOT_LOGGED_IN_ID),
+        );
+        self::assertFalse($websiteTwoRow, 'A parent without eligible children on a website must not stay in that website index.');
+    }
+
     public function testParentModeIndexRowKeepsCoreConfigurablePricing(): void
     {
         $this->setGlobalEnabled(true);
@@ -133,11 +193,15 @@ final class PriceIndexerIntegrationTest extends ConfigurableChildPriceTestCase
         }
     }
 
+    /**
+     * @param list<int> $customerGroupIds
+     */
     private function createDatedParentCatalogRule(
         int $parentId,
         string $fromDate,
         string $toDate,
         float $amount,
+        array $customerGroupIds = [CustomerGroup::NOT_LOGGED_IN_ID],
     ): int {
         $parent = $this->loadProduct($parentId, 0);
         $rule = Mage::getModel('catalogrule/rule')
@@ -146,7 +210,7 @@ final class PriceIndexerIntegrationTest extends ConfigurableChildPriceTestCase
             ->setFromDate($fromDate)
             ->setToDate($toDate)
             ->setWebsiteIds([1])
-            ->setCustomerGroupIds([CustomerGroup::NOT_LOGGED_IN_ID])
+            ->setCustomerGroupIds($customerGroupIds)
             ->setSimpleAction('by_percent')
             ->setDiscountAmount($amount)
             ->setSortOrder(0)

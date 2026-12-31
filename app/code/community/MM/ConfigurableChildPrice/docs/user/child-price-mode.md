@@ -51,7 +51,7 @@ The mirrored values are a display summary for modules that read parent attribute
 
 While the effective mode of the product is child price (**Child Product Price**, or **Use Global Setting** with the global setting on), the admin product edit page disables the parent **Price**, **Special Price**, **Special From Date**, **Special To Date**, **Tier Price** and **Group Price** fields. Tier and group price rows are not mirrored and are not cleared: they remain available when switching back to parent price mode. The fields become editable again when the product uses **Parent Price with Option Deltas**.
 
-The mirror is updated when a child or parent is saved, when a child stock item changes, when Product Prices is reindexed, and when the global setting is switched on. There is no background cron job: sync runs only on these actions.
+The mirror is updated when a child or parent is saved, when a child stock item changes, when Product Prices is reindexed, and when the global setting is switched on. There is no background cron job: sync runs only on these actions. With global price scope a single mirrored summary is written from the default or first assigned website; with website price scope each website receives its own summary.
 
 ## Prices, tiers and discounts
 
@@ -75,7 +75,7 @@ When the global setting and every product override are back to the parent price 
 
 ## Reindexing
 
-The price index stores the lowest child list price, the lowest and highest child final prices, and the lowest child tier and group prices on the parent row.
+The price index stores the lowest child list price among the children with the lowest final price, the lowest and highest child final prices, and the lowest child tier and group prices on the parent row.
 Child saves, parent saves, import and mass actions update the parent row. A change to the global setting marks **Product Prices** for reindexing.
 Run **System > Index Management > Product Prices** or `./maho index:reindex catalog_product_price` after changing the global setting.
 

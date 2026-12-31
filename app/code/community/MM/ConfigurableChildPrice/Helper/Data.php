@@ -92,6 +92,55 @@ class MM_ConfigurableChildPrice_Helper_Data extends Mage_Core_Helper_Abstract
         unset($this->productModeCache[$productId]);
     }
 
+    /**
+     * Load the mode of several products with one query, caching absent rows as the default mode.
+     *
+     * @param list<int> $productIds
+     */
+    public function preloadProductModes(array $productIds): void
+    {
+        $ids = [];
+        foreach ($productIds as $productId) {
+            $id = (int) $productId;
+            if ($id > 0 && !array_key_exists($id, $this->productModeCache)) {
+                $ids[$id] = $id;
+            }
+        }
+        if ($ids === []) {
+            return;
+        }
+
+        $attribute = Mage::getSingleton('eav/config')->getAttribute(
+            Mage_Catalog_Model_Product::ENTITY,
+            self::ATTRIBUTE_CODE,
+        );
+        if ($attribute === false || !$attribute->getId()) {
+            return;
+        }
+        $table = $attribute->getBackend()->getTable();
+        if (!is_string($table) || $table === '') {
+            return;
+        }
+
+        $adapter = $this->getConnection('core_read');
+        $select = $adapter->select()
+            ->from($table, ['entity_id', 'value'])
+            ->where('attribute_id = ?', (int) $attribute->getId())
+            ->where('store_id = ?', 0)
+            ->where('entity_id IN (?)', array_values($ids));
+        $values = [];
+        foreach ($adapter->fetchAll($select) as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $values[(int) $row['entity_id']] = $row['value'] ?? null;
+        }
+        foreach ($ids as $id) {
+            $value = $values[$id] ?? null;
+            $this->productModeCache[$id] = $this->normalizeMode(is_scalar($value) || $value === null ? $value : null);
+        }
+    }
+
     public function getWriteConnection(): Maho\Db\Adapter\AdapterInterface
     {
         return $this->getConnection('core_write');

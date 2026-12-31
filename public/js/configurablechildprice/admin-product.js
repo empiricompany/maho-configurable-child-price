@@ -6,7 +6,6 @@
 (() => {
     'use strict';
 
-    const adminConfig = window.configurableChildPriceAdmin || {};
     const modeSelectId = 'configurable_child_price_mode';
     const fieldIds = ['price', 'special_price', 'special_from_date', 'special_to_date'];
     const tableSelectors = ['#tiers_table', '#group_prices_table'];
@@ -14,8 +13,11 @@
     const lockedElements = new WeakMap();
     const labelStates = new WeakMap();
 
-    const isChildModeActive = (select) => select.value === '1'
-        || (select.value === '0' && Boolean(adminConfig.globalEnabled));
+    const isChildModeActive = (select) => {
+        const adminConfig = window.configurableChildPriceAdmin || {};
+        return select.value === '1'
+            || (select.value === '0' && Boolean(adminConfig.globalEnabled));
+    };
 
     const createHiddenMirror = (element) => {
         if (!element.name) {

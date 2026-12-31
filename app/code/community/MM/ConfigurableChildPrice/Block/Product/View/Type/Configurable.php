@@ -232,8 +232,10 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
             : 'catalog/product/view/tierprices.phtml';
 
         $renderChild = clone $child;
+        $renderChild->setStoreId((int) $parent->getStoreId());
         $renderChild->setData('price', (float) $childPrice['regular']);
         $renderChild->setFinalPrice((float) $childPrice['final']);
+        $renderChild->setData('tax_class_id', $parent->getData('tax_class_id'));
         if ($parent->getCustomerGroupId() !== null) {
             $renderChild->setCustomerGroupId($parent->getCustomerGroupId());
         }

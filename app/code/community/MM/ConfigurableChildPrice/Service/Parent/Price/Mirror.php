@@ -28,17 +28,17 @@ class MM_ConfigurableChildPrice_Service_Parent_Price_Mirror
         }
 
         $changed = [];
-        foreach ($ids as $parentId) {
-            if ($this->syncParent($parentId)) {
-                $changed[] = $parentId;
+        try {
+            foreach ($ids as $parentId) {
+                if ($this->syncParent($parentId)) {
+                    $changed[] = $parentId;
+                    Mage::getModel('catalog/product')->setId($parentId)->cleanModelCache();
+                }
             }
-        }
-
-        if ($changed !== []) {
-            foreach ($changed as $parentId) {
-                Mage::getModel('catalog/product')->setId($parentId)->cleanModelCache();
+        } finally {
+            if ($changed !== []) {
+                Mage::dispatchEvent('configurablechildprice_parent_prices_synced', ['parent_ids' => $changed]);
             }
-            Mage::dispatchEvent('configurablechildprice_parent_prices_synced', ['parent_ids' => $changed]);
         }
 
         return $changed;
@@ -75,19 +75,26 @@ class MM_ConfigurableChildPrice_Service_Parent_Price_Mirror
         if (!$helper->isChildPriceModeForProduct($product)) {
             return false;
         }
+        if (Mage::helper('catalog')->isPriceGlobal()) {
+            foreach ($websiteIds as $websiteId) {
+                $storeId = $this->getWebsiteDefaultStoreId($websiteId);
+                if ($storeId <= 0) {
+                    continue;
+                }
+                $storeProduct = $this->loadProduct($parentId, $storeId);
+                if (!$storeProduct->getId()) {
+                    continue;
+                }
+                return $this->writeValues($product, $parentId, 0, $this->calculateValues($storeProduct));
+            }
+            return false;
+        }
+
         $changed = false;
         $primaryValues = null;
 
         foreach ($websiteIds as $websiteId) {
-            $website = Mage::app()->getWebsite($websiteId);
-            if (!$website instanceof Mage_Core_Model_Website) {
-                continue;
-            }
-            $store = $website->getDefaultStore();
-            if (!$store instanceof Mage_Core_Model_Store) {
-                continue;
-            }
-            $storeId = (int) $store->getId();
+            $storeId = $this->getWebsiteDefaultStoreId($websiteId);
             if ($storeId <= 0) {
                 continue;
             }
@@ -108,6 +115,16 @@ class MM_ConfigurableChildPrice_Service_Parent_Price_Mirror
         }
 
         return $changed;
+    }
+
+    private function getWebsiteDefaultStoreId(int $websiteId): int
+    {
+        $website = Mage::app()->getWebsite($websiteId);
+        if (!$website instanceof Mage_Core_Model_Website) {
+            return 0;
+        }
+        $store = $website->getDefaultStore();
+        return $store instanceof Mage_Core_Model_Store ? (int) $store->getId() : 0;
     }
 
     private function loadProduct(int $parentId, int $storeId): Mage_Catalog_Model_Product
@@ -210,19 +227,28 @@ class MM_ConfigurableChildPrice_Service_Parent_Price_Mirror
      */
     private function getChildModeParentIds(): array
     {
-        $collection = Mage::getResourceModel('catalog/product_collection')
-            ->setStoreId(0)
-            ->addAttributeToSelect([MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE])
-            ->addAttributeToFilter('type_id', Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE);
-
         /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
         $helper = Mage::helper('configurablechildprice');
+        $collection = Mage::getResourceModel('catalog/product_collection')
+            ->setStoreId(0)
+            ->addAttributeToFilter('type_id', Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE);
+        if ($helper->isEnabled()) {
+            $collection->addAttributeToFilter([
+                ['attribute' => MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE, 'eq' => MM_ConfigurableChildPrice_Helper_Data::MODE_CHILD],
+                ['attribute' => MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE, 'eq' => MM_ConfigurableChildPrice_Helper_Data::MODE_DEFAULT],
+                ['attribute' => MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE, 'null' => true],
+            ], null, 'left');
+        } else {
+            $collection->addAttributeToFilter(
+                MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE,
+                MM_ConfigurableChildPrice_Helper_Data::MODE_CHILD,
+                'left',
+            );
+        }
+
         $ids = [];
         foreach ($collection as $product) {
-            if (!$product instanceof Mage_Catalog_Model_Product) {
-                continue;
-            }
-            if ($helper->isChildPriceModeForProduct($product)) {
+            if ($product instanceof Mage_Catalog_Model_Product) {
                 $ids[] = (int) $product->getId();
             }
         }

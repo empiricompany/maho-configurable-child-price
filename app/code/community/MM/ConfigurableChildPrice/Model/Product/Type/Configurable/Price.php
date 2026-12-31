@@ -10,12 +10,14 @@ declare(strict_types=1);
 
 /**
  * @phpstan-type ChildPrice array{final: float, regular: float, raw_final: float}
- * @phpstan-type VariantPrice array{final: float, regular: float, raw_final: float, attributes: array<string, int|string>}
+ * @phpstan-type VariantPrice array{final: float, regular: float, raw_final: float, available: bool, attributes: array<string, int|string>}
  * @phpstan-type ParentCatalogRule array{price: float, end_date: ?string}
  * @phpstan-type ParentRuleStep array{operator: string, amount: float, stop: bool, end_date: ?string}
  */
 class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Mage_Catalog_Model_Product_Type_Configurable_Price
 {
+    private const string OPTION_VALIDATION_DATA = '_configurable_child_price_option_validation';
+
     /**
      * Reentrancy guard for parent products currently being priced from their children.
      *
@@ -103,9 +105,24 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             if ($value !== null && $value !== '') {
                 $childId = (int) $value;
                 if ($childId > 0) {
+                    if ($simpleOption instanceof Mage_Sales_Model_Quote_Item_Option) {
+                        $child = $this->getValidatedOptionProduct(
+                            $parent,
+                            $childId,
+                            $simpleOption,
+                            $requireStorefrontEligibility,
+                        );
+                        if ($child !== null) {
+                            return $child;
+                        }
+                    }
                     $child = $this->getChildById($childId, $parent, $requireStorefrontEligibility);
                     if ($child !== null) {
                         if ($simpleOption instanceof Mage_Sales_Model_Quote_Item_Option) {
+                            $child->setData(
+                                self::OPTION_VALIDATION_DATA,
+                                $this->optionValidationKey($parent, $requireStorefrontEligibility),
+                            );
                             $simpleOption->setProduct($child);
                         }
                         return $child;
@@ -132,13 +149,29 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
                         $typeInstance = $parent->getTypeInstance(true);
                         $match = $typeInstance->getProductByAttributes($attributes, $parent);
                         if ($match !== null && $match->getId()) {
+                            $childId = (int) $match->getId();
+                            if ($attributesOption instanceof Mage_Sales_Model_Quote_Item_Option) {
+                                $child = $this->getValidatedOptionProduct(
+                                    $parent,
+                                    $childId,
+                                    $attributesOption,
+                                    $requireStorefrontEligibility,
+                                );
+                                if ($child !== null) {
+                                    return $child;
+                                }
+                            }
                             $child = $this->getChildById(
-                                (int) $match->getId(),
+                                $childId,
                                 $parent,
                                 $requireStorefrontEligibility,
                             );
                             if ($child !== null) {
                                 if ($attributesOption instanceof Mage_Sales_Model_Quote_Item_Option) {
+                                    $child->setData(
+                                        self::OPTION_VALIDATION_DATA,
+                                        $this->optionValidationKey($parent, $requireStorefrontEligibility),
+                                    );
                                     $attributesOption->setProduct($child);
                                 }
                                 return $child;
@@ -254,7 +287,8 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             ))))
             ->addWebsiteFilter($websiteId)
             ->addAttributeToFilter('status', Mage_Catalog_Model_Product_Status::STATUS_ENABLED)
-            ->addFilterByRequiredOptions();
+            ->addFilterByRequiredOptions()
+            ->addTierGroupAndRulePrices($this->resolveCustomerGroupId($parent));
 
         $children = [];
         foreach ($collection as $child) {
@@ -347,15 +381,34 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         }
         $candidateIds = $availableIds !== [] ? $availableIds : $allIds;
 
-        $best = null;
-        $bestId = 0;
-        foreach ($candidateIds as $childId) {
-            $price = $prices[$childId];
-            if ($best === null) {
-                $best = $price;
+        $best = $this->getCheapestPrice($prices, $candidateIds);
+        $this->setCachedFromPrice($parent, $cacheKey, $best ?? false);
+        return $best;
+    }
+
+    /**
+     * Return the cheapest price entry by final price, then regular price, then child ID.
+     *
+     * @template T of array{final: float, regular: float, ...}
+     * @param array<int, T> $prices
+     * @param list<int>|null $candidateIds
+     * @return T|null
+     */
+    public function getCheapestPrice(array $prices, ?array $candidateIds = null): ?array
+    {
+        $ids = $candidateIds ?? array_map(intval(...), array_keys($prices));
+        $bestId = null;
+        foreach ($ids as $childId) {
+            $childId = (int) $childId;
+            if (!isset($prices[$childId])) {
+                continue;
+            }
+            if ($bestId === null) {
                 $bestId = $childId;
                 continue;
             }
+            $price = $prices[$childId];
+            $best = $prices[$bestId];
             $compare = round($price['final'], 4) <=> round($best['final'], 4);
             if ($compare === 0) {
                 $compare = round($price['regular'], 4) <=> round($best['regular'], 4);
@@ -364,12 +417,10 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
                 $compare = $childId <=> $bestId;
             }
             if ($compare < 0) {
-                $best = $price;
                 $bestId = $childId;
             }
         }
-        $this->setCachedFromPrice($parent, $cacheKey, $best ?? false);
-        return $best;
+        return $bestId !== null ? $prices[$bestId] : null;
     }
 
     /**
@@ -417,6 +468,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
                 'final' => $prices[$childId]['final'],
                 'regular' => $prices[$childId]['regular'],
                 'raw_final' => $prices[$childId]['raw_final'],
+                'available' => $this->isChildAvailable($child),
                 'attributes' => $attributes,
             ];
         }
@@ -756,5 +808,30 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
     {
         $parentIds = Mage::getResourceSingleton('catalog/product_type_configurable')->getParentIdsByChild($childId);
         return in_array($parentId, array_map(intval(...), $parentIds), true);
+    }
+
+    private function getValidatedOptionProduct(
+        Mage_Catalog_Model_Product $parent,
+        int $childId,
+        Mage_Sales_Model_Quote_Item_Option $option,
+        bool $requireStorefrontEligibility,
+    ): ?Mage_Catalog_Model_Product {
+        $child = $option->getProduct();
+        if (!$child instanceof Mage_Catalog_Model_Product || (int) $child->getId() !== $childId) {
+            return null;
+        }
+        if ($child->getData(self::OPTION_VALIDATION_DATA) !== $this->optionValidationKey($parent, $requireStorefrontEligibility)) {
+            return null;
+        }
+        return $this->prepareChild($parent, $child);
+    }
+
+    private function optionValidationKey(
+        Mage_Catalog_Model_Product $parent,
+        bool $requireStorefrontEligibility,
+    ): string {
+        return (int) $parent->getId()
+            . '|' . (int) $parent->getStoreId()
+            . '|' . ($requireStorefrontEligibility ? '1' : '0');
     }
 }

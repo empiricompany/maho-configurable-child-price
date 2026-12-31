@@ -15,13 +15,25 @@ SPDX-License-Identifier: OSL-3.0
 - Product attribute: `configurable_child_price_mode` (global, `Prices` group, configurable products only).
   Values: `0` use global setting (default), `1` child product price, `2` parent price with option deltas.
 - Helper `MM_ConfigurableChildPrice_Helper_Data`:
-  `isEnabled()`, `getProductMode()`, `getProductModeById()`, `isChildPriceModeForProduct()`,
-  `isChildPriceModeForProductId()`, `getConfigurablePriceModel()`.
+  `isEnabled()`, `getProductMode()`, `getProductModeById()`, `preloadProductModes()`,
+  `isChildPriceModeForProduct()`, `isChildPriceModeForProductId()`, `getConfigurablePriceModel()`.
+  `preloadProductModes()` loads the mode of configurable products in a collection with one query,
+  caching absent rows as the default mode; the `catalog_product_collection_load_after` observer calls it
+  for configurable products in loaded collections.
 - Price model rewrite `catalog/product_type_configurable_price` (`MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price`):
   `isChildPriceMode()`, `getSelectedChild()`, `getChildById()`, `getChildren()`, `isChildAvailable()`,
-  `getChildPrices()`, `getFromPrice()`, `getVariantPriceMap()`, `prepareChild()`, `getFinalPrice()`,
-  `getChildFinalPrice()`, `getEffectiveChildFinalPrice()`, `applyParentCatalogRule()`, and
-  `isQuoteItemProduct()`.
+  `getChildPrices()`, `getFromPrice()`, `getCheapestPrice()`, `getVariantPriceMap()`, `prepareChild()`,
+  `getFinalPrice()`, `getChildFinalPrice()`, `getEffectiveChildFinalPrice()`,
+  `applyParentCatalogRule()`, and `isQuoteItemProduct()`.
+  `getCheapestPrice()` is the shared comparison used by `getFromPrice()` and the swatch helper: lower
+  final price, then lower regular price, then lower child ID. `getVariantPriceMap()` entries also carry
+  `available`, and the swatch helper prefers in-stock variants of each value, falling back to all
+  variants of that value only when none is in stock.
+  In child price mode `getFinalPrice()` does not dispatch `catalog_product_get_final_price` on the
+  parent: the core catalog rule observer would read the rule price precomputed for the parent product
+  ID instead of the selected child list price, double-applying or using the wrong base. Parent rule
+  actions are applied per child by `applyParentCatalogRule()` and the child final price event still
+  runs on the selected child.
   `applyParentCatalogRule()` applies the active parent rule actions (from `catalogrule/rule_product`)
   to a child base price and returns the rule price with the earliest end date of the rules that lower it.
   `getChildPrices()` and `getVariantPriceMap()` include the pre-rule `raw_final` alongside the
@@ -30,7 +42,10 @@ SPDX-License-Identifier: OSL-3.0
   parent price calculation.
   The selected child is loaded fresh by ID with the
   parent store (so price, special, group and tier data are always available) and attached to the
-  `simple_product` quote item option when present. `getChildById()` and `getSelectedChild()` validate
+  `simple_product` quote item option when present. On quote item options the validated product is
+  reused on later calls for the same parent, store and validation context, avoiding a reload and a
+  repeated eligibility check while keeping the child price data. `getChildren()` uses the core
+  collection price loader for tier, group and rule rows of the children. `getChildById()` and `getSelectedChild()` validate
   storefront eligibility by default, matching `getChildren()`: the child must be enabled, have no
   required options and belong to the parent store's website. `isQuoteItemProduct()` detects quote item
   products carrying `Mage_Sales_Model_Quote_Item_Option` custom options; `getFinalPrice()` skips the
@@ -54,24 +69,31 @@ SPDX-License-Identifier: OSL-3.0
   Parent-mode parents run through `parent::_applyConfigurableOption()`; child-mode rows are then reset
   from the child aggregate, so the module does not copy the core option delta method. Before
   aggregation, each child aggregate price is set to the lower of its final price and the parent catalog
-  rule price computed on the child list price; custom option maximums use the same adjusted child
-  price and the child stock status. The module reuses the core temporary tables through
-  `_getConfigurableOptionAggregateTable()` and `_getConfigurableOptionPriceTable()`.
+  rule price computed on the child list price (never on the child group price); rules that change child
+  prices are written in one batched update per parent, website and customer group scope. Custom option
+  maximums use the same adjusted child price and the child stock status. A parent-mode parent with no
+  remaining eligible child on a website is removed from that website and group rows only. The module
+  reuses the core temporary tables through `_getConfigurableOptionAggregateTable()` and
+  `_getConfigurableOptionPriceTable()`.
 - `catalog/product_indexer_price` rewrite adds `catalog/configurablechildprice/enabled` to
   `$_relatedConfigSettings` and `configurable_child_price_mode` to `_getDependentAttributes()`,
   so a global or per-product mode change marks Product Prices for reindexing.
 - Parent price mirror service `Service/Parent/Price/Mirror.php` (`MM_ConfigurableChildPrice_Service_Parent_Price_Mirror`),
   registered as `configurablechildprice/parent_price_mirror` and resolved through `Mage::getService()`:
   `syncParents()` and `syncAll()` compute the cheapest available child "From" values per assigned website
-  in the website default store with the guest customer group. They load each store product once and write
-  `price`, `special_price` and empty parent special dates at website scope through
-  `Mage_Catalog_Model_Resource_Product_Action` directly (no indexer events), plus store 0 fallback from
-  the default or first assigned website. `syncAll()` lists configurable products through a product
-  collection and filters them in PHP. Changed parents clean their product cache tags and dispatch the
-  generic event `configurablechildprice_parent_prices_synced` with `parent_ids`. Parent pricing, cart,
-  index and storefront blocks keep reading child prices and ignore the mirrored parent attributes.
-  There is no cron job: the mirror runs from the observer actions below, the price indexer and a change
-  of the global setting.
+  in the website default store with the guest customer group. With website price scope they load each
+  store product once and write `price`, `special_price` and empty parent special dates at website scope
+  through `Mage_Catalog_Model_Resource_Product_Action`, plus store 0 fallback from the default or first
+  assigned website. With global price scope they compute one summary from the default or first assigned
+  website and write it once at store 0, so websites cannot overwrite each other on the same price row.
+  `syncAll()` selects only configurable products that can use child price mode and filters them in
+  the database query (including absent attribute rows when the global setting is on). Each changed
+  parent has its product cache tags cleaned immediately, before the next parent, and the generic event
+  `configurablechildprice_parent_prices_synced` is dispatched for the changed parents even if a later
+  parent fails. Parent pricing, cart, index and storefront blocks keep reading child prices and ignore
+  the mirrored parent attributes. There is no cron job: the mirror runs from the observer actions
+  below, the price index event and a change of the global setting. Turning the global setting off or
+  switching a product to parent price mode does not restore previous parent values.
 - Observers, declared with `#[Maho\Config\Observer]` in `Model/Observer.php`:
   - `catalog_product_save_commit_after`: clear the mode cache for the saved product, resolve its
     configurable parents once, clean the cache tags of child-mode parents and mirror only child-mode
@@ -80,6 +102,11 @@ SPDX-License-Identifier: OSL-3.0
     ids, clean their cache tags before deletion and mirror the remaining children after the delete.
   - `cataloginventory_stock_item_save_after`: mirror only child-mode configurable parents of the saved
     stock item product.
+  - `catalog_product_index_price_update_after`: core price index event. A full reindex (`entity_ids`
+    null) updates every child-mode parent; a partial index updates the child-mode configurable ids in
+    the event list. Errors are logged without interrupting the remaining core observers.
+  - `catalog_product_collection_load_after`: preload the mode attribute for configurable products in the
+    loaded collection.
   - `controller_action_predispatch_adminhtml_system_config_save` captures the global setting before save;
     `admin_system_config_changed_section_catalog` returns early when the setting did not change, and
     otherwise clears the mode cache and `catalog_product` cache tag and syncs the mirror when the setting
@@ -88,11 +115,11 @@ SPDX-License-Identifier: OSL-3.0
     parent tier prices in child mode.
   - `controller_action_layout_load_before` (frontend): add `configurablechildprice_product_view`
     (CSS and `product.js`) only for a child-mode configurable product view, and
-    `configurablechildprice_listing` (CSS only) on catalog listing routes when the global setting is
-    enabled, so assets are not loaded on every page or for parent/simple products.
-- Price indexer resource `Model/Resource/Product/Indexer/Price/Configurable.php` also calls
-  `syncAll()` after `reindexAll()` commit and `syncParents()` after `reindexEntity()`, wrapped in try/catch
-  logging, so a full or incremental Product Prices reindex refreshes the mirror.
+    `configurablechildprice_listing` (CSS only) on catalog listing routes. The listing CSS is small and
+    loaded on every listing page so per-product overrides work also when the global setting is off.
+- Price indexer resource `Model/Resource/Product/Indexer/Price/Configurable.php` only computes the
+  index rows; the mirror is refreshed by the core `catalog_product_index_price_update_after` event
+  handled by the observer above.
 - Admin price lock: `Block/Adminhtml/Product/Price/Lock.php`
   (`configurablechildprice/adminhtml_product_price_lock`), template
   `configurablechildprice/product-price-lock-config.phtml` and admin layout
@@ -121,31 +148,36 @@ SPDX-License-Identifier: OSL-3.0
     its custom options, as on the wishlist page, sidebar and shared wishlist, it renders that child's
     regular price and the configured final price (including parent custom options and rules) instead of
     the starting `From` price.
-  - `Block/CatalogInventory/Qtyincrements` (`cataloginventory/qtyincrements` rewrite): in child mode on a
-    configurable product renders the core increments message from the server when a selected child
-    provides increments, adding the `.configurablechildprice-qty-increments` marker; when no child
-    increments are known the server output stays empty and the JS creates the notice on selection.
+  - `Block/CatalogInventory/Qtyincrements` rewrite: removed. The core
+    `cataloginventory/qtyincrements` block renders the increments message through the stock item
+    rewrite. The JS identifies the server-rendered message inside the product form's
+    `.add-to-cart-wrapper .product-pricing` container and adds the `.configurablechildprice-qty-increments`
+    marker at runtime; when no child increments are known the server output stays empty and the JS creates
+    the notice on selection.
   - `public/js/configurablechildprice/product.js`: wraps `Product.Config.prototype.reloadPrice`,
     selects the child from the chosen option values, updates `OptionsPrice`, replaces the price box with
     the server-rendered `priceHtml`, swaps the child tier price HTML, and on a selected child with
-    increments updates the quantity inputs' `step`, `min` and `data-qty-increments` attributes, adjusts an
-    invalid quantity to a multiple, and shows the localized increments notice. It remembers the shopper's
-    preferred quantity (typing in the quantity field) and restores it when switching to a child without
-    increments, while keeping a typed value that is already valid, for any positive increment. A complete
-    selection that resolves to no allowed child keeps the previous price instead of falling back to the
-    `From` price. It also recalculates percent custom-option labels in select controls, including tax
-    display variants, and applies quantity updates to generic add-to-cart forms. It wraps
+    increments updates the quantity inputs' `step`, `min` and `data-qty-increments` attributes of
+    `#product_addtocart_form` only, adjusts an invalid quantity to a multiple, and shows the localized
+    increments notice. When increments are cleared, the original quantity input attributes are restored.
+    It remembers the shopper's preferred quantity (typing in the quantity field) and restores it when
+    switching to a child without increments, while keeping a typed value that is already valid, for any
+    positive increment. A complete selection that resolves to no allowed child falls back to the
+    `From` price instead of keeping a stale price from the previous selection. It also recalculates
+    percent custom-option labels in select controls, including tax display variants. It wraps
     `Product.ConfigurableSwatches.prototype.setStockStatus` to preserve the availability label markup
     (`.label` and `.value` spans) and update the value text between the localized in-stock and
     out-of-stock labels, since the core swatch script replaces the whole element text only on
     out-of-stock and then cannot restore the in-stock text.
-  - `Helper/ConfigurableSwatches/ListPrice`: writes swatch price deltas relative to the cheapest child.
+  - `Helper/ConfigurableSwatches/ListPrice`: writes swatch price deltas relative to the cheapest child,
+    choosing in-stock variants for each attribute value when available and using the shared
+    `getCheapestPrice()` comparison.
   - `Block/StructuredData/Jsonld/Product`: uses effective child final prices for variant offers and
     aggregate prices, applies the parent tax class to variant offers and collected prices, and sets
     variant `priceValidUntil` to the parent catalog rule end date when the rule is the effective price
     (falling back to the standard 30-day date when the rule has no end date), otherwise to the child
-    special-price validity. It overrides `_getVariantProducts()` to include child special dates instead
-    of duplicating the core list builder.
+    special-price validity. It overrides `_getVariantProducts()` to include child special dates in
+    child mode and delegates to the core builder in parent mode.
   - `Model/Api/Observer`: observes `api_product_dto_build` in the `api` area and replaces the regular
     `variants[*].price` of a configurable product with the child list price from `getVariantPriceMap()`
     when the parent is in child price mode. The final price keeps the value already calculated by the
