@@ -8,29 +8,14 @@
 
 declare(strict_types=1);
 
-class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends Mage_Core_Model_Resource_Abstract
+class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends MM_ConfigurableChildPrice_Model_Resource_Abstract
 {
-    #[\Override]
-    protected function _construct(): void {}
-
-    #[\Override]
-    protected function _getReadAdapter(): false|Maho\Db\Adapter\AdapterInterface
-    {
-        return Mage::getSingleton('core/resource')->getConnection('core_read');
-    }
-
-    #[\Override]
-    protected function _getWriteAdapter(): false|Maho\Db\Adapter\AdapterInterface
-    {
-        return Mage::getSingleton('core/resource')->getConnection('core_write');
-    }
-
     /**
-     * Return active catalog rule steps for a product with the rule end date in the same row.
+     * Return the active catalog rule steps for one parent product with their end dates.
      *
-     * @return list<array<string, mixed>>
+     * @return list<array{operator: string, amount: float, stop: bool, end_date: ?string}>
      */
-    public function getRulesForProduct(
+    public function getRuleStepsForProduct(
         int $timestamp,
         int $websiteId,
         int $customerGroupId,
@@ -45,7 +30,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends Mage_Core_Mo
         $select = $adapter->select()
             ->from(
                 ['rp' => $coreResource->getTableName('catalogrule/rule_product')],
-                ['rule_id', 'action_operator', 'action_amount', 'action_stop', 'sort_order'],
+                ['action_operator', 'action_amount', 'action_stop'],
             )
             ->join(
                 ['r' => $coreResource->getTableName('catalogrule/rule')],
@@ -60,13 +45,88 @@ class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends Mage_Core_Mo
             ->where('r.is_active = ?', 1)
             ->order(['rp.sort_order ASC', 'rp.rule_product_id ASC']);
 
-        $rows = $adapter->fetchAll($select);
-        $result = [];
-        foreach ($rows as $row) {
+        $steps = [];
+        foreach ($adapter->fetchAll($select) as $row) {
             if (is_array($row)) {
-                $result[] = $row;
+                $steps[] = $this->normalizeRuleStep($row);
             }
         }
-        return $result;
+        return $steps;
+    }
+
+    /**
+     * Return active catalog rule steps grouped by parent, website and customer group for the indexer.
+     *
+     * @return array<string, list<array{operator: string, amount: float, stop: bool, end_date: ?string}>>
+     */
+    public function getRuleStepsByScope(string $coaTable, string $websiteDateTable): array
+    {
+        $adapter = $this->_getReadAdapter();
+        if (!$adapter) {
+            return [];
+        }
+        /** @var Mage_Core_Model_Resource $coreResource */
+        $coreResource = Mage::getSingleton('core/resource');
+        $select = $adapter->select()
+            ->distinct(true)
+            ->from(
+                ['rp' => $coreResource->getTableName('catalogrule/rule_product')],
+                [
+                    'product_id',
+                    'website_id',
+                    'customer_group_id',
+                    'rule_product_id',
+                    'action_operator',
+                    'action_amount',
+                    'action_stop',
+                    'sort_order',
+                ],
+            )
+            ->join(
+                ['r' => $coreResource->getTableName('catalogrule/rule')],
+                'r.rule_id = rp.rule_id',
+                ['rule_to_date' => 'to_date'],
+            )
+            ->join(
+                ['wd' => $websiteDateTable],
+                'wd.website_id = rp.website_id',
+                ['website_date'],
+            )
+            ->join(
+                ['coa' => $coaTable],
+                'coa.parent_id = rp.product_id AND coa.website_id = rp.website_id'
+                    . ' AND coa.customer_group_id = rp.customer_group_id',
+                [],
+            )
+            ->where('r.is_active = ?', 1)
+            ->where('r.from_date IS NULL OR r.from_date <= wd.website_date')
+            ->where('r.to_date IS NULL OR r.to_date >= wd.website_date')
+            ->order(['rp.product_id', 'rp.website_id', 'rp.customer_group_id', 'rp.sort_order', 'rp.rule_product_id']);
+
+        $stepsByScope = [];
+        foreach ($adapter->fetchAll($select) as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+            $scopeKey = (int) $row['product_id'] . '|' . (int) $row['website_id'] . '|' . (int) $row['customer_group_id'];
+            $stepsByScope[$scopeKey][] = $this->normalizeRuleStep($row);
+        }
+        return $stepsByScope;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array{operator: string, amount: float, stop: bool, end_date: ?string}
+     */
+    private function normalizeRuleStep(array $row): array
+    {
+        $toDate = isset($row['rule_to_date']) ? (string) $row['rule_to_date'] : '';
+        $endDate = $toDate !== '' && !str_starts_with($toDate, '0000') ? substr($toDate, 0, 10) : null;
+        return [
+            'operator' => (string) ($row['action_operator'] ?? ''),
+            'amount' => (float) ($row['action_amount'] ?? 0.0),
+            'stop' => (bool) ($row['action_stop'] ?? false),
+            'end_date' => $endDate,
+        ];
     }
 }

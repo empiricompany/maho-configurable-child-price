@@ -15,6 +15,7 @@ $eavSetup = new Mage_Catalog_Model_Resource_Setup('catalog_setup');
 $eavSetup->addAttribute(Mage_Catalog_Model_Product::ENTITY, MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE, [
     'type' => 'int',
     'label' => 'Configurable Child Price Mode',
+    'note' => 'Changing this value requires reindexing Product Prices.',
     'input' => 'select',
     'source' => 'configurablechildprice/source_mode',
     'required' => false,

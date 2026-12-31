@@ -8,23 +8,8 @@
 
 declare(strict_types=1);
 
-class MM_ConfigurableChildPrice_Model_Resource_Product_Mode extends Mage_Core_Model_Resource_Abstract
+class MM_ConfigurableChildPrice_Model_Resource_Product_Mode extends MM_ConfigurableChildPrice_Model_Resource_Abstract
 {
-    #[\Override]
-    protected function _construct(): void {}
-
-    #[\Override]
-    protected function _getReadAdapter(): false|Maho\Db\Adapter\AdapterInterface
-    {
-        return Mage::getSingleton('core/resource')->getConnection('core_read');
-    }
-
-    #[\Override]
-    protected function _getWriteAdapter(): false|Maho\Db\Adapter\AdapterInterface
-    {
-        return Mage::getSingleton('core/resource')->getConnection('core_write');
-    }
-
     /**
      * @param list<int> $productIds
      * @return array<int, int|string|null>

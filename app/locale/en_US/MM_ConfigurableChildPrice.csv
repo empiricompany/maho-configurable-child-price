@@ -11,6 +11,7 @@
 "<strong style=""color:red"">Warning!</strong> Changing this setting changes the price calculation of every configurable product that uses the global setting. After changing it, on or off, reindex Product Prices to update catalog prices. Configurable products can override this setting with their own Configurable Child Price Mode attribute.","<strong style=""color:red"">Warning!</strong> Changing this setting changes the price calculation of every configurable product that uses the global setting. After changing it, on or off, reindex Product Prices to update catalog prices. Configurable products can override this setting with their own Configurable Child Price Mode attribute."
 "The Configurable Child Price setting changed. Reindex Product Prices to update catalog prices.","The Configurable Child Price setting changed. Reindex Product Prices to update catalog prices."
 "Configurable Child Price mode changed. Reindex Product Prices to update catalog prices.","Configurable Child Price mode changed. Reindex Product Prices to update catalog prices."
+"Changing this value requires reindexing Product Prices.","Changing this value requires reindexing Product Prices."
 "Child Product Price","Child Product Price"
 "Configurable Child Price","Configurable Child Price"
 "Configurable Child Price Mode","Configurable Child Price Mode"

@@ -40,11 +40,12 @@ SPDX-License-Identifier: OSL-3.0
   ID instead of the selected child list price, double-applying or using the wrong base. Parent rule
   actions are applied per child by `applyParentCatalogRule()` and the child final price event still
   runs on the selected child.
-  `applyParentCatalogRule()` loads active parent rule actions and end dates in one query through the
-  `configurablechildprice/catalog_rule` resource model, then applies them with the shared
-  `configurablechildprice/parent_price_rules` service (`Service/Parent/Price/Rules.php`) to a child base
-  price, returning the rule price with the earliest end date of the rules that lower it. The same rule
-  service is used by the configurable price indexer.
+  `applyParentCatalogRule()` loads active parent rule steps and end dates in one query through the
+  `configurablechildprice/catalog_rule` resource model (`getRuleStepsForProduct()`), then applies them
+  with the shared `configurablechildprice/parent_price_rules` service (`Service/Parent/Price/Rules.php`)
+  to a child base price, returning the rule price with the earliest end date of the rules that lower it.
+  The resource model also owns the batch query for the indexer (`getRuleStepsByScope()`); both methods
+  return the same normalized step shape, and the configurable price indexer uses the same rule service.
   `getChildPrices()` and `getVariantPriceMap()` include the pre-rule `raw_final` alongside the
   effective `final`. Each effective child price is the lower of the child final price (special, group,
   tier and child rules) and the parent rule price computed on that child's list price, as in the core

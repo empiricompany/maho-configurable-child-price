@@ -36,6 +36,8 @@ The attribute is global and accepts three values:
 - **Child Product Price**: always use the selected child product price.
 - **Parent Price with Option Deltas**: always use the parent price plus the option price differences, even when the global setting is on.
 
+The attribute note reminds that changing the mode requires reindexing **Product Prices**.
+
 Saving a product whose mode changed marks **Product Prices** for reindexing and shows an admin notice.
 
 ## Parent price attributes

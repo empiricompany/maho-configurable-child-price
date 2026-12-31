@@ -546,27 +546,12 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         if (!$resource instanceof MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule) {
             return [];
         }
-        $rows = $resource->getRulesForProduct(
+        $steps = $resource->getRuleStepsForProduct(
             $timestamp,
             $websiteId,
             $customerGroupId,
             (int) $parent->getId(),
         );
-
-        $steps = [];
-        foreach ($rows as $row) {
-            $endDate = null;
-            $toDate = isset($row['rule_to_date']) ? (string) $row['rule_to_date'] : '';
-            if ($toDate !== '' && !str_starts_with($toDate, '0000')) {
-                $endDate = substr($toDate, 0, 10);
-            }
-            $steps[] = [
-                'operator' => (string) ($row['action_operator'] ?? ''),
-                'amount' => (float) ($row['action_amount'] ?? 0.0),
-                'stop' => (bool) ($row['action_stop'] ?? false),
-                'end_date' => $endDate,
-            ];
-        }
         $this->setCachedParentRules($parent, $cacheKey, $steps);
 
         return $steps;

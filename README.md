@@ -45,6 +45,8 @@ Each configurable product has a **Configurable Child Price Mode** attribute in t
 - **Child Product Price**: always use the selected child price.
 - **Parent Price with Option Deltas**: always use the parent price plus option deltas.
 
+The attribute note reminds that changing the mode requires reindexing **Product Prices**.
+
 ### Parent price attributes
 
 In child price mode the module never changes the parent **Price**, **Special Price**, **Special From Date**, **Special To Date**, **Tier Price** or **Group Price** attributes. They stay available for the parent price mode and are editable in the admin product page.

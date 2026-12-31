@@ -231,49 +231,11 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
         if (!$ruleResolver instanceof MM_ConfigurableChildPrice_Service_Parent_Price_Rules) {
             throw new \RuntimeException('The parent price rule resolver service is not available.');
         }
-        $select = $write->select()
-            ->distinct(true)
-            ->from(['rp' => $this->getTable('catalogrule/rule_product')], [
-                'product_id',
-                'website_id',
-                'customer_group_id',
-                'rule_product_id',
-                'rule_id',
-                'action_operator',
-                'action_amount',
-                'action_stop',
-                'sort_order',
-            ])
-            ->join(
-                ['r' => $this->getTable('catalogrule/rule')],
-                'r.rule_id = rp.rule_id',
-                ['from_date', 'to_date'],
-            )
-            ->join(
-                ['wd' => $this->_getWebsiteDateTable()],
-                'wd.website_id = rp.website_id',
-                ['website_date'],
-            )
-            ->join(
-                ['coa' => $coaTable],
-                'coa.parent_id = rp.product_id AND coa.website_id = rp.website_id'
-                    . ' AND coa.customer_group_id = rp.customer_group_id',
-                [],
-            )
-            ->where('r.is_active = ?', 1)
-            ->where('r.from_date IS NULL OR r.from_date <= wd.website_date')
-            ->where('r.to_date IS NULL OR r.to_date >= wd.website_date')
-            ->order(['rp.product_id', 'rp.website_id', 'rp.customer_group_id', 'rp.sort_order', 'rp.rule_product_id']);
-
-        $rulesByScope = [];
-        foreach ($write->fetchAll($select) as $row) {
-            $scopeKey = (int) $row['product_id'] . '|' . (int) $row['website_id'] . '|' . (int) $row['customer_group_id'];
-            $rulesByScope[$scopeKey][] = [
-                'operator' => (string) $row['action_operator'],
-                'amount' => (float) $row['action_amount'],
-                'stop' => (bool) $row['action_stop'],
-            ];
+        $ruleResource = Mage::getResourceSingleton('configurablechildprice/catalog_rule');
+        if (!$ruleResource instanceof MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule) {
+            throw new \RuntimeException('The parent catalog rule resource is not available.');
         }
+        $rulesByScope = $ruleResource->getRuleStepsByScope($coaTable, $this->_getWebsiteDateTable());
 
         foreach ($rulesByScope as $scopeKey => $rules) {
             [$parentId, $websiteId, $customerGroupId] = array_map(intval(...), explode('|', (string) $scopeKey));
