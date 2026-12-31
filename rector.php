@@ -54,6 +54,7 @@ return RectorConfig::configure()
     // No argument: Rector reads the target PHP version from composer.json
     // (require.php's floor, else config.platform.php), which the sync keeps in
     // step with maho.
+    ->withFileExtensions(['php', 'phtml'])
     ->withPhpSets()
     // The sets above are taken wholesale, unlike maho's own config, which pins
     // them to an old target and hand-picks the newer rules by name. These three
@@ -72,6 +73,8 @@ return RectorConfig::configure()
     // Everything else in the sets is a safe rewrite, so keep the derivation.
     ->withSkip([
         ...gitUntrackedPaths(),
+        // No template declares strict types.
+        TypeDeclaration\StmtsAwareInterface\SafeDeclareStrictTypesRector::class => ['*.phtml'],
         Rector\Php81\Rector\Property\ReadOnlyPropertyRector::class,
         Rector\Php82\Rector\Class_\ReadOnlyClassRector::class,
         Rector\Php83\Rector\ClassConst\AddTypeToConstRector::class,

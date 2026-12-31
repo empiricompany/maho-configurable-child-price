@@ -48,13 +48,16 @@
         "test:db": "php tests/pest-with-test-db.php",
         "lint": "find app tests -type f -name '*.php' -exec php -l {} +",
         "cs": "vendor/bin/php-cs-fixer fix --dry-run --diff",
+        "cs:phtml": "vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.phtml.php --dry-run --diff",
         "cs-fix": "vendor/bin/php-cs-fixer fix",
+        "cs-fix:phtml": "vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.phtml.php",
         "phpstan": "vendor/bin/phpstan analyze",
         "rector": "vendor/bin/rector --dry-run",
         "check": [
             "@test",
             "@lint",
             "@cs",
+            "@cs:phtml",
             "@phpstan",
             "@rector"
         ]

@@ -122,8 +122,9 @@ This module ships with the standard Maho CI gates:
 - **Pest** - `vendor/bin/pest`
 - **JavaScript tests** - `node --test tests/js/configurable-child-price.test.mjs`
 - **PHPStan** (level 8) - `vendor/bin/phpstan analyze`
-- **Rector** (dry-run) - `vendor/bin/rector --dry-run`
+- **Rector** (dry-run, PHP and phtml) - `vendor/bin/rector --dry-run`
 - **PHP CS Fixer** (dry-run) - `vendor/bin/php-cs-fixer fix --dry-run`
+- **PHP CS Fixer for phtml** - `vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.phtml.php --dry-run --diff`
 - **PHP / XML syntax checks** - automatic on CI
 
 Run `composer install` and execute any of the above locally before pushing.

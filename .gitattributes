@@ -11,6 +11,7 @@
 /.junie                      export-ignore
 /.mcp.json                   export-ignore
 /.php-cs-fixer.php           export-ignore
+/.php-cs-fixer.phtml.php     export-ignore
 /.phpstan.dist.baseline.neon export-ignore
 /.phpstan.dist.neon          export-ignore
 /AGENTS.md                   export-ignore
