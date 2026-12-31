@@ -10,9 +10,6 @@ declare(strict_types=1);
 
 class MM_ConfigurableChildPrice_Model_Observer
 {
-    /** @var array<int, list<int>> */
-    private static array $parentIdsBeforeDelete = [];
-
     private static ?string $enabledBeforeConfigSave = null;
 
     #[Maho\Config\Observer('catalog_product_collection_load_after')]
@@ -55,19 +52,16 @@ class MM_ConfigurableChildPrice_Model_Observer
             /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
             $helper = Mage::helper('configurablechildprice');
             $helper->clearProductModeCache($productId);
+            $this->cleanParentCaches($this->getParentIds($productId));
 
-            $parentIds = $this->getParentIds($productId);
-            $this->cleanParentCaches($parentIds);
-            $parentIds = $this->filterChildModeParentIds($parentIds);
-
-            $syncIds = $parentIds;
-            if ($product->getTypeId() === Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE
-                && $helper->isChildPriceModeForProduct($product)
-            ) {
-                $syncIds[] = $productId;
-            }
-            if ($syncIds !== []) {
-                $this->getMirror()->syncParents(array_values(array_unique($syncIds)));
+            if ($product->getTypeId() === Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE) {
+                $originalMode = (int) ($product->getOrigData(MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE) ?? 0);
+                $currentMode = (int) ($product->getData(MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE) ?? 0);
+                if ($originalMode !== $currentMode) {
+                    $this->addAdminNotice($helper->__(
+                        'Configurable Child Price mode changed. Reindex Product Prices to update catalog prices.',
+                    ));
+                }
             }
         } catch (\Throwable $e) {
             Mage::logException($e);
@@ -85,40 +79,16 @@ class MM_ConfigurableChildPrice_Model_Observer
             }
             /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
             $helper = Mage::helper('configurablechildprice');
-            $helper->clearProductModeCache((int) $product->getId());
             $productId = (int) $product->getId();
-            $parentIds = $this->filterChildModeParentIds($this->getParentIds($productId));
-            if ($parentIds !== []) {
-                self::$parentIdsBeforeDelete[$productId] = $parentIds;
-            }
-            $this->cleanParentCaches($parentIds);
-        } catch (\Throwable $e) {
-            Mage::logException($e);
-        }
-    }
-
-    #[Maho\Config\Observer('catalog_product_delete_after_done')]
-    public function syncParentPricesAfterDelete(Maho\Event\Observer $observer): void
-    {
-        try {
-            $event = $observer->getEvent();
-            $product = $event?->getProduct();
-            if (!$product instanceof Mage_Catalog_Model_Product) {
-                return;
-            }
-            $productId = (int) $product->getId();
-            $parentIds = self::$parentIdsBeforeDelete[$productId] ?? [];
-            unset(self::$parentIdsBeforeDelete[$productId]);
-            if ($parentIds !== []) {
-                $this->getMirror()->syncParents($parentIds);
-            }
+            $helper->clearProductModeCache($productId);
+            $this->cleanParentCaches($this->getParentIds($productId));
         } catch (\Throwable $e) {
             Mage::logException($e);
         }
     }
 
     #[Maho\Config\Observer('cataloginventory_stock_item_save_after')]
-    public function syncParentPricesAfterStockSave(Maho\Event\Observer $observer): void
+    public function clearParentCachesAfterStockSave(Maho\Event\Observer $observer): void
     {
         try {
             $event = $observer->getEvent();
@@ -129,35 +99,7 @@ class MM_ConfigurableChildPrice_Model_Observer
             if (!$item instanceof Mage_CatalogInventory_Model_Stock_Item) {
                 return;
             }
-            $parentIds = $this->filterChildModeParentIds($this->getParentIds((int) $item->getProductId()));
-            if ($parentIds !== []) {
-                $this->getMirror()->syncParents($parentIds);
-            }
-        } catch (\Throwable $e) {
-            Mage::logException($e);
-        }
-    }
-
-    #[Maho\Config\Observer('catalog_product_index_price_update_after')]
-    public function syncParentPricesAfterPriceIndex(Maho\Event\Observer $observer): void
-    {
-        try {
-            $event = $observer->getEvent();
-            if ($event === null) {
-                return;
-            }
-            $entityIds = $event->getEntityIds();
-            if ($entityIds === null) {
-                $this->getMirror()->syncAll();
-                return;
-            }
-            if (!is_array($entityIds) || $entityIds === []) {
-                return;
-            }
-            $parentIds = $this->filterChildModeParentIds(array_values(array_unique(array_map(intval(...), $entityIds))));
-            if ($parentIds !== []) {
-                $this->getMirror()->syncParents($parentIds);
-            }
+            $this->cleanParentCaches($this->getParentIds((int) $item->getProductId()));
         } catch (\Throwable $e) {
             Mage::logException($e);
         }
@@ -186,10 +128,11 @@ class MM_ConfigurableChildPrice_Model_Observer
             /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
             $helper = Mage::helper('configurablechildprice');
             $helper->clearProductModeCache();
+            MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price::clearCaches();
             Mage::app()->cleanCache([Mage_Catalog_Model_Product::CACHE_TAG]);
-            if ($enabled) {
-                $this->getMirror()->syncAll();
-            }
+            $this->addAdminNotice($helper->__(
+                'The Configurable Child Price setting changed. Reindex Product Prices to update catalog prices.',
+            ));
         } catch (\Throwable $e) {
             Mage::logException($e);
         }
@@ -303,6 +246,7 @@ class MM_ConfigurableChildPrice_Model_Observer
      */
     private function cleanParentCaches(array $parentIds): void
     {
+        MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price::clearCaches();
         foreach ($parentIds as $parentId) {
             Mage::getModel('catalog/product')
                 ->setId($parentId)
@@ -310,30 +254,19 @@ class MM_ConfigurableChildPrice_Model_Observer
         }
     }
 
-    /**
-     * @param list<int> $parentIds
-     * @return list<int>
-     */
-    private function filterChildModeParentIds(array $parentIds): array
+    private function addAdminNotice(string $message): void
     {
-        if ($parentIds === []) {
-            return [];
+        try {
+            if (!Mage::app()->getStore()->isAdmin()) {
+                return;
+            }
+            $session = Mage::getSingleton('adminhtml/session');
+            if ($session instanceof Mage_Adminhtml_Model_Session) {
+                $session->addNotice($message);
+            }
+        } catch (\Throwable $e) {
+            Mage::logException($e);
         }
-        /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
-        $helper = Mage::helper('configurablechildprice');
-        return array_values(array_filter(
-            $parentIds,
-            static fn(int $parentId): bool => $helper->isChildPriceModeForProductId($parentId),
-        ));
-    }
-
-    private function getMirror(): MM_ConfigurableChildPrice_Service_Parent_Price_Mirror
-    {
-        $mirror = Mage::getService('configurablechildprice/parent_price_mirror');
-        if (!$mirror instanceof MM_ConfigurableChildPrice_Service_Parent_Price_Mirror) {
-            throw new \RuntimeException('The parent price mirror service is not available.');
-        }
-        return $mirror;
     }
 
     /**

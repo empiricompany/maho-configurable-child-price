@@ -227,6 +227,10 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
     protected function _applyParentCatalogRulesToChildPrices(string $coaTable): static
     {
         $write = $this->getWriteAdapter();
+        $ruleResolver = Mage::getService('configurablechildprice/parent_price_rules');
+        if (!$ruleResolver instanceof MM_ConfigurableChildPrice_Service_Parent_Price_Rules) {
+            throw new \RuntimeException('The parent price rule resolver service is not available.');
+        }
         $select = $write->select()
             ->distinct(true)
             ->from(['rp' => $this->getTable('catalogrule/rule_product')], [
@@ -290,17 +294,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                 ->where('coa.customer_group_id = ?', $customerGroupId));
             $updates = [];
             foreach ($children as $childRow) {
-                $rulePrice = (float) $childRow['base_price'];
-                foreach ($rules as $rule) {
-                    $rulePrice = max(0.0, (float) Mage::helper('catalogrule')->calcPriceRule(
-                        $rule['operator'],
-                        $rule['amount'],
-                        $rulePrice,
-                    ));
-                    if ($rule['stop']) {
-                        break;
-                    }
-                }
+                $rulePrice = $ruleResolver->applyRules($rules, (float) $childRow['base_price'])['price'];
                 $rawFinal = (float) $childRow['final_price'];
                 $effective = max(0.0, min($rawFinal, $rulePrice));
                 if (abs($effective - $rawFinal) > 0.00005) {
@@ -631,9 +625,11 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
 
     protected function getWriteAdapter(): Maho\Db\Adapter\AdapterInterface
     {
-        /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
-        $helper = Mage::helper('configurablechildprice');
-        return $helper->getWriteConnection();
+        $adapter = $this->_getWriteAdapter();
+        if (!$adapter instanceof Maho\Db\Adapter\AdapterInterface) {
+            throw new \RuntimeException('The catalog price index write connection is not available.');
+        }
+        return $adapter;
     }
 
     protected function _childPriceModeCondition(string $valueExpression): string

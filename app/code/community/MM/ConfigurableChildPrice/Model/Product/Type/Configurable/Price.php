@@ -519,24 +519,11 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             return ['price' => $price, 'end_date' => null];
         }
 
-        $effective = $price;
-        $endDate = null;
-        foreach ($rules as $rule) {
-            $next = max(0.0, (float) Mage::helper('catalogrule')->calcPriceRule(
-                $rule['operator'],
-                $rule['amount'],
-                $effective,
-            ));
-            if ($next < $effective - 0.00005 && $rule['end_date'] !== null) {
-                $endDate = $endDate === null ? $rule['end_date'] : min($endDate, $rule['end_date']);
-            }
-            $effective = $next;
-            if ($rule['stop']) {
-                break;
-            }
+        $ruleResolver = Mage::getService('configurablechildprice/parent_price_rules');
+        if (!$ruleResolver instanceof MM_ConfigurableChildPrice_Service_Parent_Price_Rules) {
+            throw new \RuntimeException('The parent price rule resolver service is not available.');
         }
-
-        return ['price' => $effective, 'end_date' => $endDate];
+        return $ruleResolver->applyRules($rules, $price);
     }
 
     /**
@@ -555,9 +542,11 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         }
 
         $timestamp = Mage::app()->getLocale()->utcToStore($store)->getTimestamp();
-        /** @var Mage_CatalogRule_Model_Resource_Rule $resource */
-        $resource = Mage::getResourceSingleton('catalogrule/rule');
-        $rows = $resource->getRulesFromProduct(
+        $resource = Mage::getResourceSingleton('configurablechildprice/catalog_rule');
+        if (!$resource instanceof MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule) {
+            return [];
+        }
+        $rows = $resource->getRulesForProduct(
             $timestamp,
             $websiteId,
             $customerGroupId,
@@ -566,17 +555,10 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
 
         $steps = [];
         foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
             $endDate = null;
-            $ruleId = (int) ($row['rule_id'] ?? 0);
-            if ($ruleId > 0) {
-                $rule = Mage::getModel('catalogrule/rule')->load($ruleId);
-                $toDate = $rule->getId() ? (string) $rule->getToDate() : '';
-                if ($toDate !== '' && !str_starts_with($toDate, '0000')) {
-                    $endDate = substr($toDate, 0, 10);
-                }
+            $toDate = isset($row['rule_to_date']) ? (string) $row['rule_to_date'] : '';
+            if ($toDate !== '' && !str_starts_with($toDate, '0000')) {
+                $endDate = substr($toDate, 0, 10);
             }
             $steps[] = [
                 'operator' => (string) ($row['action_operator'] ?? ''),
@@ -802,6 +784,16 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         $cache = self::$parentRulesCache[$parent] ?? [];
         $cache[$key] = $rules;
         self::$parentRulesCache[$parent] = $cache;
+    }
+
+    public static function clearCaches(): void
+    {
+        self::$childrenCache = null;
+        self::$childPricesCache = null;
+        self::$fromPriceCache = null;
+        self::$variantPricesCache = null;
+        self::$parentRulesCache = null;
+        self::$processingParentIds = [];
     }
 
     private function isChildOfParent(int $parentId, int $childId): bool

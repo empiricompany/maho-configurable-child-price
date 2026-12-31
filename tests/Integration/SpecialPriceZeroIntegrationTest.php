@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Special price 0 on a child product in child price mode across price chain, cart, index, mirror,
+ * Special price 0 on a child product in child price mode across price chain, cart, index,
  * storefront, JSON-LD, feed and content negotiation.
  *
  * SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
@@ -20,7 +20,6 @@ use Maho\Event;
 use Maho\Event\Observer;
 use MM_ConfigurableChildPrice_Model_ContentNegotiation_Observer as ContentObserver;
 use MM_ConfigurableChildPrice_Model_FeedManager_Mapper as FeedMapper;
-use MM_ConfigurableChildPrice_Service_Parent_Price_Mirror as Mirror;
 
 final class SpecialPriceZeroIntegrationTest extends ConfigurableChildPriceTestCase
 {
@@ -69,7 +68,7 @@ final class SpecialPriceZeroIntegrationTest extends ConfigurableChildPriceTestCa
         self::assertEqualsWithDelta(20.0, (float) $cartB['item']->getPrice(), 0.0001);
     }
 
-    public function testIndexerAndMirrorWithZeroSpecialPrice(): void
+    public function testIndexerWithZeroSpecialPrice(): void
     {
         $fixture = $this->createFixture();
         $parentId = (int) $fixture['parent_id'];
@@ -88,15 +87,13 @@ final class SpecialPriceZeroIntegrationTest extends ConfigurableChildPriceTestCa
         self::assertEqualsWithDelta(10.0, (float) $childRow['price'], 0.0001);
         self::assertEqualsWithDelta(0.0, (float) $childRow['final_price'], 0.0001);
 
-        (new Mirror())->syncParents([$parentId]);
         $parent = $this->loadProduct($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(0.0, (float) $parent->getData('special_price'), 0.0001);
+        self::assertEqualsWithDelta(999.0, (float) $parent->getPrice(), 0.0001);
         self::assertEqualsWithDelta(0.0, (float) $parent->getFinalPrice(), 0.0001);
 
         $storeProduct = $this->loadProduct($parentId, 0);
-        self::assertEqualsWithDelta(10.0, (float) $storeProduct->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(0.0, (float) $storeProduct->getData('special_price'), 0.0001);
+        self::assertEqualsWithDelta(999.0, (float) $storeProduct->getPrice(), 0.0001);
+        self::assertEmpty($storeProduct->getData('special_price'));
     }
 
     public function testStorefrontAndStructuredDataWithZeroSpecialPrice(): void
@@ -153,7 +150,6 @@ final class SpecialPriceZeroIntegrationTest extends ConfigurableChildPriceTestCa
         $parentId = (int) $fixture['parent_id'];
         $childAId = (int) $fixture['child_a_id'];
         $this->applyZeroSpecialPrice($childAId);
-        (new Mirror())->syncParents([$parentId]);
 
         $parent = $this->loadProduct($parentId);
         $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);

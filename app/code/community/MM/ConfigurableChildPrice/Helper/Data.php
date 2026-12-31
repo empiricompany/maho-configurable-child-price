@@ -110,49 +110,15 @@ class MM_ConfigurableChildPrice_Helper_Data extends Mage_Core_Helper_Abstract
             return;
         }
 
-        $attribute = Mage::getSingleton('eav/config')->getAttribute(
-            Mage_Catalog_Model_Product::ENTITY,
-            self::ATTRIBUTE_CODE,
-        );
-        if ($attribute === false || !$attribute->getId()) {
+        $resource = Mage::getResourceSingleton('configurablechildprice/product_mode');
+        if (!$resource instanceof MM_ConfigurableChildPrice_Model_Resource_Product_Mode) {
             return;
         }
-        $table = $attribute->getBackend()->getTable();
-        if (!is_string($table) || $table === '') {
-            return;
-        }
-
-        $adapter = $this->getConnection('core_read');
-        $select = $adapter->select()
-            ->from($table, ['entity_id', 'value'])
-            ->where('attribute_id = ?', (int) $attribute->getId())
-            ->where('store_id = ?', 0)
-            ->where('entity_id IN (?)', array_values($ids));
-        $values = [];
-        foreach ($adapter->fetchAll($select) as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-            $values[(int) $row['entity_id']] = $row['value'] ?? null;
-        }
+        $values = $resource->getModeValues(self::ATTRIBUTE_CODE, array_values($ids));
         foreach ($ids as $id) {
             $value = $values[$id] ?? null;
             $this->productModeCache[$id] = $this->normalizeMode(is_scalar($value) || $value === null ? $value : null);
         }
-    }
-
-    public function getWriteConnection(): Maho\Db\Adapter\AdapterInterface
-    {
-        return $this->getConnection('core_write');
-    }
-
-    private function getConnection(string $type): Maho\Db\Adapter\AdapterInterface
-    {
-        $connection = Mage::getSingleton('core/resource')->getConnection($type);
-        if (!$connection instanceof Maho\Db\Adapter\AdapterInterface) {
-            throw new \RuntimeException('Database connection not available: ' . $type);
-        }
-        return $connection;
     }
 
     /**

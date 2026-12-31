@@ -40,19 +40,18 @@ final class ModuleInstallationTest extends MahoTestCase
         self::assertSame('', (string) $optionsWithEmpty[0]['value']);
     }
 
-    public function testAdminPriceLockBlockExposesGlobalSetting(): void
+    public function testParentPriceRulesServiceAndResourcesResolve(): void
     {
-        $block = Mage::app()->getLayout()->createBlock('configurablechildprice/adminhtml_product_price_lock');
-        self::assertInstanceOf(\MM_ConfigurableChildPrice_Block_Adminhtml_Product_Price_Lock::class, $block);
-        $config = Mage::helper('core')->jsonDecode($block->getJsonConfig());
-        self::assertIsArray($config);
-        self::assertFalse($config['globalEnabled']);
-    }
-
-    public function testParentPriceMirrorServiceResolves(): void
-    {
-        $service = Mage::getService('configurablechildprice/parent_price_mirror');
-        self::assertInstanceOf(\MM_ConfigurableChildPrice_Service_Parent_Price_Mirror::class, $service);
+        $service = Mage::getService('configurablechildprice/parent_price_rules');
+        self::assertInstanceOf(\MM_ConfigurableChildPrice_Service_Parent_Price_Rules::class, $service);
+        self::assertInstanceOf(
+            \MM_ConfigurableChildPrice_Model_Resource_Product_Mode::class,
+            Mage::getResourceSingleton('configurablechildprice/product_mode'),
+        );
+        self::assertInstanceOf(
+            \MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule::class,
+            Mage::getResourceSingleton('configurablechildprice/catalog_rule'),
+        );
     }
 
     public function testTheModuleClassesAreAutoloadable(): void
@@ -64,12 +63,13 @@ final class ModuleInstallationTest extends MahoTestCase
             \MM_ConfigurableChildPrice_Model_Api_Observer::class,
             \MM_ConfigurableChildPrice_Model_ContentNegotiation_Observer::class,
             \MM_ConfigurableChildPrice_Model_FeedManager_Mapper::class,
-            \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror::class,
+            \MM_ConfigurableChildPrice_Service_Parent_Price_Rules::class,
+            \MM_ConfigurableChildPrice_Model_Resource_Product_Mode::class,
+            \MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule::class,
             \MM_ConfigurableChildPrice_Model_Product_Indexer_Price::class,
             \MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price::class,
             \MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurable::class,
             \MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item::class,
-            \MM_ConfigurableChildPrice_Block_Adminhtml_Product_Price_Lock::class,
             \MM_ConfigurableChildPrice_Block_Catalog_Product_Price::class,
             \MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable::class,
             \MM_ConfigurableChildPrice_Block_StructuredData_Jsonld_Product::class,

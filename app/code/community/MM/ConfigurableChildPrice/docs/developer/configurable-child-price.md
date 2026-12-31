@@ -14,12 +14,18 @@ SPDX-License-Identifier: OSL-3.0
 - Global setting: `catalog/configurablechildprice/enabled`, default `0`, default scope only.
 - Product attribute: `configurable_child_price_mode` (global, `Prices` group, configurable products only).
   Values: `0` use global setting (default), `1` child product price, `2` parent price with option deltas.
+- Parent price attributes (`price`, `special_price`, special dates, tier and group prices) are never
+  modified by the module. They stay configured for parent mode; consumers that read parent raw price
+  attributes must use the product final price or the configurable price model when child mode is active.
+  Global and per-product mode changes require a Product Prices reindex; observers show an admin notice
+  after saving the global setting or a product whose mode changed.
 - Helper `MM_ConfigurableChildPrice_Helper_Data`:
   `isEnabled()`, `getProductMode()`, `getProductModeById()`, `preloadProductModes()`,
   `isChildPriceModeForProduct()`, `isChildPriceModeForProductId()`, `getConfigurablePriceModel()`.
-  `preloadProductModes()` loads the mode of configurable products in a collection with one query,
-  caching absent rows as the default mode; the `catalog_product_collection_load_after` observer calls it
-  for configurable products in loaded collections.
+  `preloadProductModes()` loads the mode of configurable products in a collection through the
+  `configurablechildprice/product_mode` resource model with one query, caching absent rows as the
+  default mode; the `catalog_product_collection_load_after` observer calls it for configurable products
+  in loaded collections.
 - Price model rewrite `catalog/product_type_configurable_price` (`MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price`):
   `isChildPriceMode()`, `getSelectedChild()`, `getChildById()`, `getChildren()`, `isChildAvailable()`,
   `getChildPrices()`, `getFromPrice()`, `getCheapestPrice()`, `getVariantPriceMap()`, `prepareChild()`,
@@ -34,8 +40,11 @@ SPDX-License-Identifier: OSL-3.0
   ID instead of the selected child list price, double-applying or using the wrong base. Parent rule
   actions are applied per child by `applyParentCatalogRule()` and the child final price event still
   runs on the selected child.
-  `applyParentCatalogRule()` applies the active parent rule actions (from `catalogrule/rule_product`)
-  to a child base price and returns the rule price with the earliest end date of the rules that lower it.
+  `applyParentCatalogRule()` loads active parent rule actions and end dates in one query through the
+  `configurablechildprice/catalog_rule` resource model, then applies them with the shared
+  `configurablechildprice/parent_price_rules` service (`Service/Parent/Price/Rules.php`) to a child base
+  price, returning the rule price with the earliest end date of the rules that lower it. The same rule
+  service is used by the configurable price indexer.
   `getChildPrices()` and `getVariantPriceMap()` include the pre-rule `raw_final` alongside the
   effective `final`. Each effective child price is the lower of the child final price (special, group,
   tier and child rules) and the parent rule price computed on that child's list price, as in the core
@@ -78,39 +87,20 @@ SPDX-License-Identifier: OSL-3.0
 - `catalog/product_indexer_price` rewrite adds `catalog/configurablechildprice/enabled` to
   `$_relatedConfigSettings` and `configurable_child_price_mode` to `_getDependentAttributes()`,
   so a global or per-product mode change marks Product Prices for reindexing.
-- Parent price mirror service `Service/Parent/Price/Mirror.php` (`MM_ConfigurableChildPrice_Service_Parent_Price_Mirror`),
-  registered as `configurablechildprice/parent_price_mirror` and resolved through `Mage::getService()`:
-  `syncParents()` and `syncAll()` compute the cheapest available child "From" values per assigned website
-  in the website default store with the guest customer group. With website price scope they load each
-  store product once and write `price`, `special_price` and empty parent special dates at website scope
-  through `Mage_Catalog_Model_Resource_Product_Action`, plus store 0 fallback from the default or first
-  assigned website. With global price scope they compute one summary from the default or first assigned
-  website and write it once at store 0, so websites cannot overwrite each other on the same price row.
-  `syncAll()` selects only configurable products that can use child price mode and filters them in
-  the database query (including absent attribute rows when the global setting is on). Each changed
-  parent has its product cache tags cleaned immediately, before the next parent, and the generic event
-  `configurablechildprice_parent_prices_synced` is dispatched for the changed parents even if a later
-  parent fails. Parent pricing, cart, index and storefront blocks keep reading child prices and ignore
-  the mirrored parent attributes. There is no cron job: the mirror runs from the observer actions
-  below, the price index event and a change of the global setting. Turning the global setting off or
-  switching a product to parent price mode does not restore previous parent values.
 - Observers, declared with `#[Maho\Config\Observer]` in `Model/Observer.php`:
-  - `catalog_product_save_commit_after`: clear the mode cache for the saved product, resolve its
-    configurable parents once, clean the cache tags of child-mode parents and mirror only child-mode
-    parents and the saved configurable product when its effective mode is child price.
-  - `catalog_product_delete_before` and `catalog_product_delete_after_done`: capture child-mode parent
-    ids, clean their cache tags before deletion and mirror the remaining children after the delete.
-  - `cataloginventory_stock_item_save_after`: mirror only child-mode configurable parents of the saved
-    stock item product.
-  - `catalog_product_index_price_update_after`: core price index event. A full reindex (`entity_ids`
-    null) updates every child-mode parent; a partial index updates the child-mode configurable ids in
-    the event list. Errors are logged without interrupting the remaining core observers.
+  - `catalog_product_save_commit_after`: clear the mode cache for the saved product, clear the static
+    price caches, clean the cache tags of its configurable parents and show an admin notice when a
+    configurable product's mode changed (Product Prices reindex required).
+  - `catalog_product_delete_before`: clear the mode cache for the deleted product and the static price
+    caches, then clean the cache tags of its configurable parents.
+  - `cataloginventory_stock_item_save_after`: clear the static price caches and clean the cache tags of
+    the configurable parents of the saved stock item product.
   - `catalog_product_collection_load_after`: preload the mode attribute for configurable products in the
     loaded collection.
   - `controller_action_predispatch_adminhtml_system_config_save` captures the global setting before save;
     `admin_system_config_changed_section_catalog` returns early when the setting did not change, and
-    otherwise clears the mode cache and `catalog_product` cache tag and syncs the mirror when the setting
-    is switched on.
+    otherwise clears the mode cache and `catalog_product` cache tag and shows an admin notice that
+    Product Prices must be reindexed (for both enabling and disabling).
   - `catalog_product_view_config`: replace `OptionsPrice` prices with the cheapest child price and clear
     parent tier prices in child mode.
   - `controller_action_layout_load_before` (frontend): add `configurablechildprice_product_view`
@@ -118,42 +108,33 @@ SPDX-License-Identifier: OSL-3.0
     `configurablechildprice_listing` (CSS only) on catalog listing routes. The listing CSS is small and
     loaded on every listing page so per-product overrides work also when the global setting is off.
 - Price indexer resource `Model/Resource/Product/Indexer/Price/Configurable.php` only computes the
-  index rows; the mirror is refreshed by the core `catalog_product_index_price_update_after` event
-  handled by the observer above.
-- Admin price lock: `Block/Adminhtml/Product/Price/Lock.php`
-  (`configurablechildprice/adminhtml_product_price_lock`), template
-  `configurablechildprice/product-price-lock-config.phtml` and admin layout
-  `app/design/adminhtml/default/default/layout/configurablechildprice.xml` output
-  `window.configurableChildPriceAdmin.globalEnabled` and load
-  `public/js/configurablechildprice/admin-product.js` on product new and edit pages. With the effective mode
-  in child price, the script disables `price`, `special_price`, `special_from_date`, `special_to_date`
-  and their `*_default` checkboxes, plus the visible controls and buttons of `#tiers_table` and
-  `#group_prices_table`; hidden mirror inputs preserve submitted values and unlocking restores any
-  server-rendered disabled state. Tier and group price values are neither mirrored nor cleared.
+  index rows.
 - Storefront overrides:
   - `Block/Product/View/Type/Configurable`: adds `childPrices`, `fromPrice`, `labels` and zeroes option
-    deltas in `getJsonConfig()`; child entries include `tierHtml` when the child has tier prices,
-    `qtyIncrements` when the child has quantity increments and server-rendered `priceHtml`; `fromPrice`
+    deltas in `getJsonConfig()`; child entries include server-rendered `tierHtml` only when the child
+    has tier prices, `qtyIncrements` when the child has quantity increments and server-rendered
+    `priceHtml`; `fromPrice`
     also carries `priceHtml`. Out-of-stock children are excluded from `childPrices`, matching the core
     option `products` filtering. Price box HTML is rendered from `catalog/product/price.phtml` for the
     selected child with the parent id, store, customer group and tax class, so theme markup, WEEE/FPT
     and minimal price links stay in the template.
   - `Block/Catalog/Product/Price`: wraps the price box in `.configurablechildprice-price` with the
     `From` label in listing contexts (`display_minimal_price` enabled, unless the template already renders
-    `.minimal-price-link`), without inspecting template sources or injecting markup with a regex,
-    renders the cheapest available child list and final prices in child mode (also for listing
-    collections), clears inherited `minimal_price`, `tier_price` and `group_price` on the clone in both
-    branches, and returns an empty tier price block for the parent in child mode. The product detail page
+    `.minimal-price-link`), without inspecting template sources or injecting markup with a regex.
+    In listing collections it uses the `price` and `final_price` already provided by the price index and
+    falls back to the live cheapest available child only when those index values are absent; it clears
+    inherited `minimal_price`, `tier_price` and `group_price` on the clone in both branches, and returns
+    an empty tier price block for the parent in child mode, matching both the configured product view
+    tier template and the core default template. The product detail page
     shows the cheapest child prices without the `From` label. When the product carries a selected child in
     its custom options, as on the wishlist page, sidebar and shared wishlist, it renders that child's
     regular price and the configured final price (including parent custom options and rules) instead of
     the starting `From` price.
-  - `Block/CatalogInventory/Qtyincrements` rewrite: removed. The core
-    `cataloginventory/qtyincrements` block renders the increments message through the stock item
-    rewrite. The JS identifies the server-rendered message inside the product form's
-    `.add-to-cart-wrapper .product-pricing` container and adds the `.configurablechildprice-qty-increments`
-    marker at runtime; when no child increments are known the server output stays empty and the JS creates
-    the notice on selection.
+  - Quantity increments: the core `cataloginventory/qtyincrements` block renders the increments message
+    through the stock item rewrite. The JS identifies the server-rendered message inside the product
+    form's `.add-to-cart-wrapper .product-pricing` container and adds the
+    `.configurablechildprice-qty-increments` marker at runtime; when no child increments are known the
+    server output stays empty and the JS creates the notice on selection.
   - `public/js/configurablechildprice/product.js`: wraps `Product.Config.prototype.reloadPrice`,
     selects the child from the chosen option values, updates `OptionsPrice`, replaces the price box with
     the server-rendered `priceHtml`, swaps the child tier price HTML, and on a selected child with

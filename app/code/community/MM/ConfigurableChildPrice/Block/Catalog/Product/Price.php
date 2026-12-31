@@ -27,7 +27,13 @@ class MM_ConfigurableChildPrice_Block_Catalog_Product_Price extends Mage_Catalog
         }
 
         $template = (string) $this->getTemplate();
-        if ($template === $this->getTierPriceTemplate()
+        $layout = $this->getLayout();
+        $viewBlock = $layout ? $layout->getBlock('product.info') : null;
+        $tierPriceTemplate = $viewBlock instanceof Mage_Catalog_Block_Product_Abstract
+            ? $viewBlock->getTierPriceTemplate()
+            : 'catalog/product/view/tierprices.phtml';
+        if ($template === $tierPriceTemplate
+            || $template === $this->getTierPriceTemplate()
             || $template === 'catalog/product/view/tierprices.phtml'
         ) {
             return '';
@@ -54,13 +60,23 @@ class MM_ConfigurableChildPrice_Block_Catalog_Product_Price extends Mage_Catalog
             $clone->setData('tier_price', []);
             $clone->setData('group_price', []);
         } else {
-            $from = $priceModel->getFromPrice($originalProduct);
-            if ($from !== null) {
-                $clone->setData('price', (float) $from['regular']);
-                $clone->setFinalPrice((float) $from['final']);
+            $hasIndexData = $this->getDisplayMinimalPrice()
+                && $originalProduct->getData('min_price') !== null
+                && $originalProduct->getData('max_price') !== null;
+            $indexPrice = $hasIndexData ? $originalProduct->getData('price') : null;
+            $indexFinal = $hasIndexData ? $originalProduct->getData('final_price') : null;
+            if (is_numeric($indexPrice) && is_numeric($indexFinal)) {
+                $clone->setData('price', (float) $indexPrice);
+                $clone->setFinalPrice((float) $indexFinal);
             } else {
-                $clone->setData('price', 0.0);
-                $clone->setFinalPrice(0.0);
+                $from = $priceModel->getFromPrice($originalProduct);
+                if ($from !== null) {
+                    $clone->setData('price', (float) $from['regular']);
+                    $clone->setFinalPrice((float) $from['final']);
+                } else {
+                    $clone->setData('price', 0.0);
+                    $clone->setFinalPrice(0.0);
+                }
             }
             $clone->setData('minimal_price', null);
             $clone->setData('tier_price', []);

@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Observer coverage: config changes, parent save, product deletion and indexer dependencies.
+ * Observer coverage: cache invalidation on child save, config changes and indexer dependencies.
  *
  * SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
  * SPDX-License-Identifier: OSL-3.0
@@ -19,14 +19,12 @@ use MM_ConfigurableChildPrice_Helper_Data as Helper;
 use MM_ConfigurableChildPrice_Model_Observer as PackageObserver;
 use MM_ConfigurableChildPrice_Model_Product_Indexer_Price as PackageIndexer;
 
-final class ObserverMirrorIntegrationTest extends ConfigurableChildPriceTestCase
+final class ObserverCacheIntegrationTest extends ConfigurableChildPriceTestCase
 {
-    public function testConfigChangeSyncsMirrorOnlyWhenTurningChildModeOn(): void
+    public function testConfigChangeKeepsParentPrice(): void
     {
         $fixture = $this->createFixture(['parent_mode' => Helper::MODE_DEFAULT]);
         $parentId = (int) $fixture['parent_id'];
-        $resource = Mage::getResourceSingleton('catalog/product_action');
-        self::assertInstanceOf(ProductAction::class, $resource);
         $observer = new PackageObserver();
 
         $this->setGlobalEnabled(false);
@@ -35,8 +33,14 @@ final class ObserverMirrorIntegrationTest extends ConfigurableChildPriceTestCase
         $observer->cleanCatalogProductCacheAfterConfigChange($this->eventObserver());
 
         $parentAdmin = $this->loadProduct($parentId, 0);
-        self::assertEqualsWithDelta(10.0, (float) $parentAdmin->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(999.0, (float) $parentAdmin->getPrice(), 0.0001);
+        self::assertEmpty($parentAdmin->getData('special_price'));
+        $parentStore = $this->loadProduct($parentId);
+        $parentStore->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        self::assertEqualsWithDelta(10.0, (float) $parentStore->getFinalPrice(), 0.0001);
 
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(ProductAction::class, $resource);
         $resource->updateAttributes([$parentId], ['price' => 777.0, 'special_price' => null], 0);
         $observer->captureEnabledBeforeConfigSave($this->eventObserver());
         $this->setGlobalEnabled(false);
@@ -46,27 +50,25 @@ final class ObserverMirrorIntegrationTest extends ConfigurableChildPriceTestCase
         self::assertEqualsWithDelta(777.0, (float) $parentAdmin->getPrice(), 0.0001);
     }
 
-    public function testParentSaveAndChildDeletionRefreshMirroredParentPrice(): void
+    public function testChildSaveClearsPriceCachesAndKeepsParentPrice(): void
     {
-        $fixture = $this->createFixture([
-            'child_a_data' => ['special_price' => 8.0],
-        ]);
+        $fixture = $this->createFixture(['parent_mode' => Helper::MODE_CHILD]);
         $parentId = (int) $fixture['parent_id'];
+        $childId = (int) $fixture['child_a_id'];
+        $parent = $this->loadProduct($parentId);
+        $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        $priceModel = Mage::helper('configurablechildprice')->getConfigurablePriceModel($parent);
+        $before = $priceModel->getChildPrices($parent);
+        self::assertEqualsWithDelta(10.0, (float) $before[$childId]['final'], 0.0001);
 
-        $parent = $this->loadProduct($parentId, 0);
-        $parent->setName('CCP parent renamed')->save();
-        $parentAdmin = $this->loadProduct($parentId, 0);
-        self::assertEqualsWithDelta(10.0, (float) $parentAdmin->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $parentAdmin->getData('special_price'), 0.0001);
+        $child = $this->loadProduct($childId, 0);
+        $child->setSpecialPrice(8.0)->setSpecialFromDate(null)->setSpecialToDate(null)->save();
 
-        $this->loadProduct((int) $fixture['child_a_id'], 0)->delete();
+        $after = $priceModel->getChildPrices($parent);
+        self::assertEqualsWithDelta(8.0, (float) $after[$childId]['final'], 0.0001);
         $parentAdmin = $this->loadProduct($parentId, 0);
-        self::assertEqualsWithDelta(20.0, (float) $parentAdmin->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(999.0, (float) $parentAdmin->getPrice(), 0.0001);
         self::assertEmpty($parentAdmin->getData('special_price'));
-
-        $this->loadProduct((int) $fixture['child_b_id'], 0)->delete();
-        $parentAdmin = $this->loadProduct($parentId, 0);
-        self::assertEqualsWithDelta(0.0, (float) $parentAdmin->getPrice(), 0.0001);
     }
 
     public function testPriceIndexerDeclaresModeAttributeAndGlobalSettingDependencies(): void

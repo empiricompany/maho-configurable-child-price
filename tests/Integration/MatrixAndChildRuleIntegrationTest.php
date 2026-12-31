@@ -162,11 +162,9 @@ final class MatrixAndChildRuleIntegrationTest extends ConfigurableChildPriceTest
         self::assertEqualsWithDelta(40.0, (float) $row['min_price'], 0.0001);
         self::assertEqualsWithDelta(47.0, (float) $row['max_price'], 0.0001);
 
-        $mirror = new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror();
-        $mirror->syncParents([$parentId]);
         $parentAdmin = $this->loadProduct($parentId, 0);
-        self::assertEqualsWithDelta(60.0, (float) $parentAdmin->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(40.0, (float) $parentAdmin->getData('special_price'), 0.0001);
+        self::assertEqualsWithDelta(999.0, (float) $parentAdmin->getPrice(), 0.0001);
+        self::assertEmpty($parentAdmin->getData('special_price'));
     }
 
     public function testSpecialGroupAndTierStackOnSelectedChild(): void
@@ -296,11 +294,9 @@ final class MatrixAndChildRuleIntegrationTest extends ConfigurableChildPriceTest
         self::assertEqualsWithDelta(57.0, (float) $row['final_price'], 0.0001);
         self::assertEqualsWithDelta(57.0, (float) $row['min_price'], 0.0001);
 
-        $mirror = new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror();
-        $mirror->syncParents([$parentId]);
         $parentAdmin = $this->loadProduct($parentId, 0);
-        self::assertEqualsWithDelta(60.0, (float) $parentAdmin->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(57.0, (float) $parentAdmin->getData('special_price'), 0.0001);
+        self::assertEqualsWithDelta(999.0, (float) $parentAdmin->getPrice(), 0.0001);
+        self::assertEmpty($parentAdmin->getData('special_price'));
     }
 
     private function loadRuleEventAreas(): void

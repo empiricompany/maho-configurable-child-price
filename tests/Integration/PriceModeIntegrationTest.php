@@ -425,207 +425,6 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertEqualsWithDelta(2.0, (float) $quoteStockItem->getQtyIncrements(), 0.0001);
     }
 
-    public function testParentPriceMirrorWritesFromChildPricesAndClearsSpecialPrice(): void
-    {
-        $fixture = $this->createFixture();
-        $mirror = new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror();
-        $parentId = (int) $fixture['parent_id'];
-        $childId = (int) $fixture['child_a_id'];
-        $resource = Mage::getResourceSingleton('catalog/product_action');
-        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
-        $resource->updateAttributes([$parentId], ['price' => 999.0, 'special_price' => null], 0);
-
-        $changed = $mirror->syncParents([$parentId]);
-        self::assertContains($parentId, $changed);
-        $parentAdmin = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $parentAdmin->getPrice(), 0.0001);
-        self::assertEmpty($parentAdmin->getData('special_price'));
-
-        $resource->updateAttributes([$childId], ['special_price' => 8.0], 1);
-        $changed = $mirror->syncParents([$parentId]);
-        self::assertContains($parentId, $changed);
-        $parentStore = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $parentStore->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $parentStore->getData('special_price'), 0.0001);
-        self::assertEmpty($parentStore->getData('special_from_date'));
-        self::assertEmpty($parentStore->getData('special_to_date'));
-
-        $resource->updateAttributes([$childId], ['special_price' => null], 1);
-        $mirror->syncParents([$parentId]);
-        $parentStore = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
-        self::assertEmpty($parentStore->getData('special_price'));
-    }
-
-    public function testParentPriceMirrorUsesCheapestAvailableChildAndZeroesParentWithoutEnabledChildren(): void
-    {
-        $fixture = $this->createFixture(['out_of_stock_child' => true]);
-        $mirror = new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror();
-        $parentId = (int) $fixture['parent_id'];
-
-        $mirror->syncParents([$parentId]);
-        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
-
-        $resource = Mage::getResourceSingleton('catalog/product_action');
-        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
-        $childIds = [(int) $fixture['child_a_id'], (int) $fixture['child_b_id'], (int) $fixture['child_c_id']];
-        $resource->updateAttributes($childIds, ['status' => \Mage_Catalog_Model_Product_Status::STATUS_DISABLED], 1);
-        $changed = $mirror->syncParents([$parentId]);
-        self::assertContains($parentId, $changed);
-        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
-        self::assertEqualsWithDelta(0.0, (float) $parent->getPrice(), 0.0001);
-        self::assertEmpty($parent->getData('special_price'));
-    }
-
-    public function testParentPriceMirrorDoesNotChangeChildModePricing(): void
-    {
-        $fixture = $this->createFixture();
-        $resource = Mage::getResourceSingleton('catalog/product_action');
-        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
-        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
-        (new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror())->syncParents([(int) $fixture['parent_id']]);
-
-        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
-        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $parent->getData('special_price'), 0.0001);
-        $quote = Mage::getModel('sales/quote')->setStoreId(1);
-        $item = $quote->addProduct($parent, new DataObject([
-            'qty' => 1,
-            'super_attribute' => [$fixture['attribute_id'] => $fixture['value_b']],
-        ]));
-        self::assertIsObject($item);
-        $quote->getShippingAddress()->setCountryId('US');
-        $quote->collectTotals();
-        self::assertEqualsWithDelta(20.0, (float) $item->getPrice(), 0.0001);
-    }
-
-    public function testParentPriceMirrorSkipsParentPriceMode(): void
-    {
-        $fixture = $this->createFixture();
-        $parentId = (int) $fixture['parent_id'];
-        $resource = Mage::getResourceSingleton('catalog/product_action');
-        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
-        $resource->updateAttributes([$parentId], [
-            'configurable_child_price_mode' => \MM_ConfigurableChildPrice_Helper_Data::MODE_PARENT,
-            'price' => 999.0,
-            'special_price' => null,
-        ], 0);
-
-        $changed = (new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror())->syncParents([
-            $parentId,
-            (int) $fixture['child_a_id'],
-        ]);
-        self::assertSame([], $changed);
-        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEqualsWithDelta(999.0, (float) $parent->getPrice(), 0.0001);
-        self::assertEmpty($parent->getData('special_price'));
-    }
-
-    public function testParentPriceMirrorWritesEachWebsiteFromItsOwnChildPrices(): void
-    {
-        Mage::getConfig()->setNode('default/catalog/price/scope', 1);
-        Mage::app()->getStore(1)->setConfig('catalog/price/scope', 1);
-        Mage::getSingleton('eav/config')->clear();
-        $fixture = $this->createFixture();
-        [$websiteId, $storeId] = $this->createSecondaryWebsiteStore();
-        $websiteIds = [1, $websiteId];
-        foreach ([$fixture['parent_id'], $fixture['child_a_id'], $fixture['child_b_id']] as $productId) {
-            $product = Mage::getModel('catalog/product')->setStoreId(0)->load($productId);
-            $product->setWebsiteIds($websiteIds)->save();
-        }
-
-        $resource = Mage::getResourceSingleton('catalog/product_action');
-        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
-        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
-        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 7.5], $storeId);
-        (new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror())->syncParents([(int) $fixture['parent_id']]);
-
-        $storeOne = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
-        self::assertEqualsWithDelta(10.0, (float) $storeOne->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $storeOne->getData('special_price'), 0.0001);
-        $storeTwo = Mage::getModel('catalog/product')->setStoreId($storeId)->load($fixture['parent_id']);
-        self::assertEqualsWithDelta(10.0, (float) $storeTwo->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(7.5, (float) $storeTwo->getData('special_price'), 0.0001);
-        $admin = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['parent_id']);
-        self::assertEqualsWithDelta(8.0, (float) $admin->getData('special_price'), 0.0001);
-    }
-
-    public function testParentPriceMirrorWithGlobalPriceScopeWritesOneSummary(): void
-    {
-        Mage::getConfig()->setNode('default/catalog/price/scope', 0);
-        Mage::app()->getStore(1)->setConfig('catalog/price/scope', 0);
-        Mage::getSingleton('eav/config')->clear();
-
-        $fixture = $this->createFixture();
-        [$websiteId] = $this->createSecondaryWebsiteStore();
-        $parentId = (int) $fixture['parent_id'];
-        foreach ([
-            $parentId => [1, $websiteId],
-            (int) $fixture['child_a_id'] => [1],
-            (int) $fixture['child_b_id'] => [1, $websiteId],
-        ] as $productId => $websiteIds) {
-            $product = Mage::getModel('catalog/product')->setStoreId(0)->load($productId);
-            $product->setWebsiteIds($websiteIds)->save();
-        }
-
-        $resource = Mage::getResourceSingleton('catalog/product_action');
-        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
-        $resource->updateAttributes([$parentId], ['price' => 10.0, 'special_price' => null], 0);
-
-        $changed = (new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror())->syncParents([$parentId]);
-
-        self::assertNotContains($parentId, $changed);
-        $parentAdmin = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $parentAdmin->getPrice(), 0.0001);
-        self::assertEmpty($parentAdmin->getData('special_price'));
-    }
-
-    public function testSavingChildSpecialPriceRefreshesMirroredParentPrice(): void
-    {
-        $fixture = $this->createFixture();
-        $parentId = (int) $fixture['parent_id'];
-        $child = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['child_a_id']);
-        $child->setSpecialPrice(8.0)->setSpecialFromDate(null)->setSpecialToDate(null)->save();
-
-        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $parent->getData('special_price'), 0.0001);
-
-        $child = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['child_a_id']);
-        $child->setSpecialPrice(null)->setSpecialFromDate(null)->setSpecialToDate(null)->save();
-        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEmpty($parent->getData('special_price'));
-    }
-
-    public function testStockSaveRefreshesMirroredParentPrice(): void
-    {
-        $fixture = $this->createFixture(['out_of_stock_child' => true]);
-        $parentId = (int) $fixture['parent_id'];
-        $stockItem = Mage::getModel('cataloginventory/stock_item')->loadByProduct((int) $fixture['child_c_id']);
-        $stockItem->setIsInStock(true)->setQty(100)->save();
-        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEqualsWithDelta(5.0, (float) $parent->getPrice(), 0.0001);
-
-        $stockItem->setIsInStock(false)->setQty(0)->save();
-        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
-    }
-
-    public function testPriceReindexRefreshesMirroredParentPrice(): void
-    {
-        $fixture = $this->createFixture();
-        $parentId = (int) $fixture['parent_id'];
-        $resource = Mage::getResourceSingleton('catalog/product_action');
-        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
-        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
-        $resource->updateAttributes([$parentId], ['price' => 999.0, 'special_price' => null], 1);
-        Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
-
-        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $parent->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(8.0, (float) $parent->getData('special_price'), 0.0001);
-    }
-
     public function testApiObserverUsesChildRegularPricesForVariantsInChildMode(): void
     {
         $fixture = $this->createFixture();
@@ -817,7 +616,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertGreaterThanOrEqual(2, substr_count($markdown, '| ' . $price . ' |'));
     }
 
-    public function testParentCatalogRuleAppliesToChildPriceSurfacesAndMirror(): void
+    public function testParentCatalogRuleAppliesToChildPriceSurfaces(): void
     {
         $fixture = $this->createFixture();
         $parentId = (int) $fixture['parent_id'];
@@ -852,11 +651,6 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $parent->setFinalPrice(null);
         self::assertEqualsWithDelta(18.0, (float) $parent->getFinalPrice(), 0.0001);
 
-        $mirror = new \MM_ConfigurableChildPrice_Service_Parent_Price_Mirror();
-        $mirror->syncParents([$parentId]);
-        $mirroredParent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
-        self::assertEqualsWithDelta(10.0, (float) $mirroredParent->getPrice(), 0.0001);
-        self::assertEqualsWithDelta(9.0, (float) $mirroredParent->getData('special_price'), 0.0001);
     }
 
     public function testParentCatalogRuleAppliesToFrontendConfigAndStructuredData(): void
@@ -1449,41 +1243,6 @@ final class PriceModeIntegrationTest extends MahoTestCase
         }
 
         return '';
-    }
-
-    /**
-     * @return array{0: int, 1: int} website id and default store id
-     */
-    private function createSecondaryWebsiteStore(): array
-    {
-        $code = 'ccp_mirror_' . strtolower(substr(uniqid(), -8));
-        $website = Mage::getModel('core/website')
-            ->setCode($code)
-            ->setName('CCP Mirror Website')
-            ->setSortOrder(99)
-            ->save();
-        $this->websiteIds[] = (int) $website->getId();
-        $group = Mage::getModel('core/store_group')
-            ->setWebsiteId((int) $website->getId())
-            ->setName('CCP Mirror Group')
-            ->setRootCategoryId((int) Mage::app()->getStore(1)->getRootCategoryId())
-            ->save();
-        $this->storeGroupIds[] = (int) $group->getId();
-        $store = Mage::getModel('core/store')
-            ->setCode($code)
-            ->setWebsiteId((int) $website->getId())
-            ->setGroupId((int) $group->getId())
-            ->setName('CCP Mirror Store')
-            ->setIsActive(true)
-            ->setSortOrder(99)
-            ->save();
-        $this->storeIds[] = (int) $store->getId();
-        $website->setDefaultGroupId((int) $group->getId())->save();
-        $group->setDefaultStoreId((int) $store->getId())->save();
-        Mage::app()->setIsSingleStoreModeAllowed(false);
-        Mage::app()->reinitStores();
-
-        return [(int) $website->getId(), (int) $store->getId()];
     }
 
     private function childPriceMode(): int

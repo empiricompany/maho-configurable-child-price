@@ -57,9 +57,11 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
             if ($priceHtml !== '') {
                 $entry['priceHtml'] = $priceHtml;
             }
-            $tierHtml = $this->getChildTierPriceHtml($child, $product, $childPriceMap[$childId]);
-            if ($tierHtml !== '') {
-                $entry['tierHtml'] = $tierHtml;
+            if ($this->hasChildTierPrices($child)) {
+                $tierHtml = $this->getChildTierPriceHtml($child, $product, $childPriceMap[$childId]);
+                if ($tierHtml !== '') {
+                    $entry['tierHtml'] = $tierHtml;
+                }
             }
             $qtyIncrements = $this->getChildQtyIncrements($child);
             if ($qtyIncrements !== null) {
@@ -212,6 +214,18 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
             ->setProduct($product)
             ->setData('display_minimal_price', false);
         return trim((string) $block->toHtml());
+    }
+
+    protected function hasChildTierPrices(Mage_Catalog_Model_Product $child): bool
+    {
+        if (!is_array($child->getData('tier_price'))) {
+            $attribute = $child->getResource()->getAttribute('tier_price');
+            if ($attribute instanceof Mage_Eav_Model_Entity_Attribute_Abstract) {
+                $attribute->getBackend()->afterLoad($child);
+            }
+        }
+        $tierPrices = $child->getData('tier_price');
+        return is_array($tierPrices) && $tierPrices !== [];
     }
 
     /**

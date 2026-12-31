@@ -15,16 +15,14 @@ use Mage;
 use Mage_Catalog_Model_Resource_Product_Action as ProductAction;
 use Mage_Customer_Model_Group as CustomerGroup;
 use MM_ConfigurableChildPrice_Helper_Data as Helper;
-use MM_ConfigurableChildPrice_Service_Parent_Price_Mirror as ParentPriceMirror;
 
 final class ModeResolutionIntegrationTest extends ConfigurableChildPriceTestCase
 {
-    public function testGlobalSettingDrivesDefaultModeInPriceCartStorefrontIndexAndMirror(): void
+    public function testGlobalSettingDrivesDefaultModeInPriceCartStorefrontAndIndex(): void
     {
         $fixture = $this->createFixture(['parent_mode' => Helper::MODE_DEFAULT]);
         $parentId = (int) $fixture['parent_id'];
         $helper = Mage::helper('configurablechildprice');
-        $mirror = new ParentPriceMirror();
 
         $this->setGlobalEnabled(false);
 
@@ -44,7 +42,6 @@ final class ModeResolutionIntegrationTest extends ConfigurableChildPriceTestCase
         $config = Mage::helper('core')->jsonDecode($configBlock->getJsonConfig());
         self::assertIsArray($config);
         self::assertArrayNotHasKey('childPrices', $config);
-        self::assertSame([], $mirror->syncParents([$parentId]));
 
         Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
         $row = $this->priceIndexRow($parentId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
@@ -79,10 +76,8 @@ final class ModeResolutionIntegrationTest extends ConfigurableChildPriceTestCase
         );
         self::assertEqualsWithDelta(20.0, (float) $cart['item']->getPrice(), 0.0001);
 
-        $changed = $mirror->syncParents([$parentId]);
-        self::assertContains($parentId, $changed);
-        $mirroredParent = $this->loadProduct($parentId, 0);
-        self::assertEqualsWithDelta(10.0, (float) $mirroredParent->getPrice(), 0.0001);
+        $unmodifiedParent = $this->loadProduct($parentId, 0);
+        self::assertEqualsWithDelta(999.0, (float) $unmodifiedParent->getPrice(), 0.0001);
 
         Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
         $row = $this->priceIndexRow($parentId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
@@ -108,7 +103,6 @@ final class ModeResolutionIntegrationTest extends ConfigurableChildPriceTestCase
         $fixture = $this->createFixture(['parent_mode' => Helper::MODE_CHILD]);
         $parentId = (int) $fixture['parent_id'];
         $helper = Mage::helper('configurablechildprice');
-        $mirror = new ParentPriceMirror();
         $resource = Mage::getResourceSingleton('catalog/product_action');
         self::assertInstanceOf(ProductAction::class, $resource);
 
@@ -127,9 +121,7 @@ final class ModeResolutionIntegrationTest extends ConfigurableChildPriceTestCase
         Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
         $row = $this->priceIndexRow($parentId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
         self::assertEqualsWithDelta(10.0, (float) $row['final_price'], 0.0001);
-
-        $mirror->syncParents([$parentId]);
-        self::assertEqualsWithDelta(10.0, (float) $this->loadProduct($parentId, 0)->getPrice(), 0.0001);
+        self::assertEqualsWithDelta(999.0, (float) $this->loadProduct($parentId, 0)->getPrice(), 0.0001);
 
         $resource->updateAttributes([$parentId], [
             'configurable_child_price_mode' => Helper::MODE_PARENT,
@@ -147,7 +139,6 @@ final class ModeResolutionIntegrationTest extends ConfigurableChildPriceTestCase
             (int) $fixture['value_b'],
         );
         self::assertEqualsWithDelta(30.0, (float) $cart['item']->getPrice(), 0.0001);
-        self::assertSame([], $mirror->syncParents([$parentId]));
         self::assertEqualsWithDelta(30.0, (float) $this->loadProduct($parentId, 0)->getPrice(), 0.0001);
 
         Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
