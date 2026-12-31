@@ -339,32 +339,94 @@
         return withSign(showIncludeTax ? entry.includeTax : entry.excludeTax);
     };
 
-    const updatePriceNotice = (notice, entry) => {
+    const removePriceNotice = (notice) => {
         if (!notice) {
             return;
         }
+        if (typeof notice.remove === 'function') {
+            notice.remove();
+            return;
+        }
+        if (notice.parentNode && typeof notice.parentNode.removeChild === 'function') {
+            notice.parentNode.removeChild(notice);
+        }
+    };
+
+    const renderPriceNoticeContent = (notice, entry, labels) => {
         const showBoth = typeof optionsPrice !== 'undefined' && optionsPrice && Boolean(optionsPrice.showBothPrices);
         const showIncludeTax = typeof optionsPrice !== 'undefined' && optionsPrice && Boolean(optionsPrice.showIncludeTax);
-        const priceSpans = notice.querySelectorAll('.price');
-        if (!priceSpans.length) {
-            const amount = showIncludeTax ? entry.includeTax : entry.excludeTax;
-            notice.textContent = `${amount < 0 ? '-' : '+'}${formatOptionAmount(amount)}`;
-            return;
+        const rawPercent = parseFloat(entry.priceValue);
+        const sign = Number.isFinite(rawPercent) && rawPercent < 0 ? '-' : '+';
+        notice.textContent = '';
+        if (typeof document.createTextNode === 'function') {
+            notice.appendChild(document.createTextNode(sign));
         }
-        if (showBoth && priceSpans.length >= 2) {
-            priceSpans[0].textContent = formatOptionAmount(entry.excludeTax);
-            priceSpans[1].textContent = formatOptionAmount(entry.includeTax);
-            return;
-        }
-        const amount = showIncludeTax ? entry.includeTax : entry.excludeTax;
-        priceSpans.forEach((span) => {
+        const appendPrice = (amount) => {
+            const span = document.createElement('span');
+            span.className = 'price';
             span.textContent = formatOptionAmount(amount);
-        });
+            notice.appendChild(span);
+        };
+        if (showBoth) {
+            appendPrice(entry.excludeTax);
+            if (parseFloat(entry.includeTax) !== parseFloat(entry.excludeTax)) {
+                const inclLabel = String(labels.inclTax || 'Incl. Tax').replace(/:\s*$/, '');
+                if (typeof document.createTextNode === 'function') {
+                    notice.appendChild(document.createTextNode(` (${sign}`));
+                }
+                appendPrice(entry.includeTax);
+                if (typeof document.createTextNode === 'function') {
+                    notice.appendChild(document.createTextNode(` ${inclLabel})`));
+                }
+            }
+            return;
+        }
+        appendPrice(showIncludeTax ? entry.includeTax : entry.excludeTax);
+    };
+
+    const updatePriceNotice = (notice, entry, labels = {}) => {
+        if (!notice) {
+            return;
+        }
+        if ((parseFloat(entry.price) || 0) === 0) {
+            removePriceNotice(notice);
+            return;
+        }
+        renderPriceNoticeContent(notice, entry, labels);
+    };
+
+    const ensurePriceNotice = (container, entry, labels) => {
+        if (!container) {
+            return null;
+        }
+        let notice = typeof container.querySelector === 'function'
+            ? container.querySelector('.price-notice')
+            : null;
+        if ((parseFloat(entry.price) || 0) === 0) {
+            removePriceNotice(notice);
+            return null;
+        }
+        if (!notice) {
+            notice = document.createElement('span');
+            notice.className = 'price-notice';
+            container.appendChild(notice);
+        }
+        renderPriceNoticeContent(notice, entry, labels);
+        return notice;
     };
 
     const updateOptionPriceNotice = (optionId, valueId, entry, single) => {
-        const selector = `.product-custom-option[name^="options[${optionId}]"]`;
-        for (const element of document.querySelectorAll(selector)) {
+        const labels = window.spConfig?.config?.labels || {};
+        const elements = new Set();
+        for (const selector of [
+            `.product-custom-option[name^="options[${optionId}]"]`,
+            `input.product-custom-option[type="file"][name="options_${optionId}_file"]`,
+        ]) {
+            for (const element of document.querySelectorAll(selector)) {
+                elements.add(element);
+            }
+        }
+        for (const element of elements) {
             if (!single && (element.type === 'checkbox' || element.type === 'radio')) {
                 if (String(element.value) !== String(valueId)) {
                     continue;
@@ -373,15 +435,14 @@
                     element.setAttribute('price', String(entry.price));
                 }
                 const label = element.labels?.[0] || (element.id ? document.querySelector(`label[for="${CSS.escape(element.id)}"]`) : null);
-                const notice = (label || element.closest('li') || element.parentElement)?.querySelector('.price-notice');
-                updatePriceNotice(notice, entry);
+                const container = label || (typeof element.closest === 'function' ? element.closest('li') : null) || element.parentElement;
+                ensurePriceNotice(container, entry, labels);
                 continue;
             }
             if (!single && (element.type === 'select-one' || element.type === 'select-multiple')) {
                 if (!element.options) {
                     continue;
                 }
-                const labels = window.spConfig?.config?.labels || {};
                 for (const option of element.options) {
                     if (String(option.value) !== String(valueId)) {
                         continue;
@@ -390,35 +451,86 @@
                     if (!option.dataset.configurableChildPriceTitle) {
                         const text = option.textContent || '';
                         const match = text.match(/^(.*)\s[+-][^()]*(?:\([^)]*\))?$/);
-                        option.dataset.configurableChildPriceTitle = match ? match[1] : text;
+                        option.dataset.configurableChildPriceTitle = (match ? match[1] : text).trim();
                     }
-                    option.textContent = `${option.dataset.configurableChildPriceTitle} ${formatOptionPriceLabel(entry, labels)}`;
+                    option.textContent = (parseFloat(entry.price) || 0) === 0
+                        ? option.dataset.configurableChildPriceTitle
+                        : `${option.dataset.configurableChildPriceTitle} ${formatOptionPriceLabel(entry, labels)}`;
                 }
                 continue;
             }
-            const notice = element.closest('dd')?.previousElementSibling?.querySelector('.price-notice');
-            updatePriceNotice(notice, entry);
+            const container = typeof element.closest === 'function'
+                ? element.closest('dd')?.previousElementSibling || null
+                : null;
+            ensurePriceNotice(container, entry, labels);
         }
     };
 
-    const updatePercentEntry = (entry, basePrice) => {
+    const isTruthyFlag = (value) => value === true || value === 'true' || value === 1 || value === '1';
+
+    const roundTaxAmount = (value, precision) => {
+        const factor = 10 ** precision;
+        const scaled = Math.abs(value) * factor;
+        const tolerance = Number.EPSILON * Math.max(1, scaled) * 2;
+        const rounded = Math.round(scaled + tolerance) / factor;
+        return value < 0 ? -rounded : rounded;
+    };
+
+    const percentTaxAmounts = (price, taxConfig) => {
+        const precision = Number.isInteger(taxConfig && taxConfig.pricePrecision)
+            ? taxConfig.pricePrecision
+            : 2;
+        if (!taxConfig || typeof taxConfig !== 'object') {
+            const rounded = roundTaxAmount(price, precision);
+            return { excludeTax: rounded, includeTax: rounded };
+        }
+        const currentTax = parseFloat(taxConfig.currentTax) || 0;
+        const defaultTax = parseFloat(taxConfig.defaultTax) || 0;
+        if (isTruthyFlag(taxConfig.includeTax)) {
+            const hasDefaultTax = taxConfig.defaultTax !== undefined
+                && taxConfig.defaultTax !== null
+                && taxConfig.defaultTax !== '';
+            const originRate = hasDefaultTax ? defaultTax : currentTax;
+            const includedTax = roundTaxAmount(price * (1 - 1 / (1 + originRate / 100)), precision);
+            return {
+                excludeTax: roundTaxAmount(price - includedTax, precision),
+                includeTax: roundTaxAmount(price * (100 + currentTax) / (100 + originRate), precision),
+            };
+        }
+        const excludeTax = roundTaxAmount(price, precision);
+        const showTax = isTruthyFlag(taxConfig.showIncludeTax) || isTruthyFlag(taxConfig.showBothPrices);
+        if (!showTax) {
+            return { excludeTax, includeTax: excludeTax };
+        }
+        const appliedRates = Array.isArray(taxConfig.appliedRates) ? taxConfig.appliedRates : [];
+        if (appliedRates.length > 1) {
+            let tax = 0;
+            for (const rate of appliedRates) {
+                const percent = parseFloat(rate && rate.percent) || 0;
+                tax += roundTaxAmount(price * percent / 100, precision);
+            }
+            return { excludeTax, includeTax: roundTaxAmount(price + tax, precision) };
+        }
+        return {
+            excludeTax,
+            includeTax: roundTaxAmount(price * (100 + currentTax) / 100, precision),
+        };
+    };
+
+    const updatePercentEntry = (entry, basePrice, taxConfig) => {
         if (!entry || typeof entry !== 'object' || entry.type !== 'percent') {
             return false;
         }
         const percent = parseFloat(entry.priceValue) || 0;
-        const previousPrice = parseFloat(entry.price) || 0;
-        const previousExclude = parseFloat(entry.excludeTax) || 0;
-        const previousInclude = parseFloat(entry.includeTax) || 0;
-        const newPrice = Math.round((basePrice * percent / 100) * 10000) / 10000;
-        const excludeRatio = previousPrice !== 0 ? previousExclude / previousPrice : 1;
-        const includeRatio = previousPrice !== 0 ? previousInclude / previousPrice : 1;
+        const newPrice = basePrice * percent / 100;
+        const { excludeTax, includeTax } = percentTaxAmounts(newPrice, taxConfig);
         entry.price = newPrice;
-        entry.excludeTax = Math.round((newPrice * excludeRatio) * 10000) / 10000;
-        entry.includeTax = Math.round((newPrice * includeRatio) * 10000) / 10000;
+        entry.excludeTax = excludeTax;
+        entry.includeTax = includeTax;
         return true;
     };
 
-    const syncCustomOptionPrices = (basePrice) => {
+    const syncCustomOptionPrices = (basePrice, taxConfig) => {
         if (typeof window.opConfig === 'undefined' || !window.opConfig || !window.opConfig.config) {
             return;
         }
@@ -427,13 +539,13 @@
                 continue;
             }
             if (isOptionConfigEntry(optionConfig)) {
-                if (updatePercentEntry(optionConfig, basePrice)) {
+                if (updatePercentEntry(optionConfig, basePrice, taxConfig)) {
                     updateOptionPriceNotice(optionId, null, optionConfig, true);
                 }
                 continue;
             }
             for (const [valueId, entry] of Object.entries(optionConfig)) {
-                if (!isOptionConfigEntry(entry) || !updatePercentEntry(entry, basePrice)) {
+                if (!isOptionConfigEntry(entry) || !updatePercentEntry(entry, basePrice, taxConfig)) {
                     continue;
                 }
                 updateOptionPriceNotice(optionId, valueId, entry, false);
@@ -475,14 +587,20 @@
 
             const price = parseFloat(selection.entry.price) || 0;
             const oldPrice = parseFloat(selection.entry.oldPrice) || 0;
+            const percentBase = parseFloat(selection.entry.percentBase);
+            const optionBasePrice = Number.isFinite(percentBase) ? percentBase : price;
 
             optionsPrice.changePrice('config', { price: 0, oldPrice: 0 });
             optionsPrice.productPrice = price;
             optionsPrice.productOldPrice = oldPrice;
-            optionsPrice.tierPrices = [];
-            optionsPrice.tierPricesInclTax = [];
+            optionsPrice.tierPrices = Array.isArray(selection.entry.tierPrices)
+                ? selection.entry.tierPrices
+                : [];
+            optionsPrice.tierPricesInclTax = Array.isArray(selection.entry.tierPricesInclTax)
+                ? selection.entry.tierPricesInclTax
+                : [];
 
-            syncCustomOptionPrices(price);
+            syncCustomOptionPrices(optionBasePrice, this.taxConfig || config.taxConfig || null);
             if (typeof window.opConfig !== 'undefined' && window.opConfig
                 && typeof window.opConfig.reloadPrice === 'function'
             ) {

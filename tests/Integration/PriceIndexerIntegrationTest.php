@@ -139,6 +139,28 @@ final class PriceIndexerIntegrationTest extends ConfigurableChildPriceTestCase
         self::assertEqualsWithDelta(0.0, (float) ($row['group_price'] ?? 0.0), 0.0001);
     }
 
+    public function testChildStockSaveReindexesParentWithoutManualReindex(): void
+    {
+        $this->setConfigValue('cataloginventory/options/show_out_of_stock', '1');
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $childAId = (int) $fixture['child_a_id'];
+
+        Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
+        $before = $this->priceIndexRow($parentId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
+        self::assertEqualsWithDelta(10.0, (float) $before['final_price'], 0.0001);
+
+        /** @var \Mage_CatalogInventory_Model_Stock_Item $stockItem */
+        $stockItem = Mage::getModel('cataloginventory/stock_item')->loadByProduct($childAId);
+        $stockItem->setIsInStock(false)->setQty(0)->save();
+
+        $after = $this->priceIndexRow($parentId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
+        self::assertEqualsWithDelta(20.0, (float) $after['price'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $after['final_price'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $after['min_price'], 0.0001);
+        self::assertEqualsWithDelta(20.0, (float) $after['max_price'], 0.0001);
+    }
+
     public function testAllChildrenOutOfStockFallsBackToAllChildPrices(): void
     {
         $fixture = $this->createFixture(['out_of_stock_child' => true]);

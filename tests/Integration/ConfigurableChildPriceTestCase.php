@@ -107,6 +107,7 @@ abstract class ConfigurableChildPriceTestCase extends MahoTestCase
      *     parent_price?: float,
      *     child_a_price?: float,
      *     child_b_price?: float,
+     *     child_b_type?: string,
      *     out_of_stock_child?: bool,
      *     child_c_price?: float,
      *     child_a_qty_increments?: float,
@@ -207,7 +208,7 @@ abstract class ConfigurableChildPriceTestCase extends MahoTestCase
         $this->productIds[] = (int) $childA->getId();
 
         $childB = $newProduct(
-            ProductType::TYPE_SIMPLE,
+            (string) ($options['child_b_type'] ?? ProductType::TYPE_SIMPLE),
             (float) ($options['child_b_price'] ?? 20.0),
             'CCP child B',
             $stockData(true, isset($options['child_b_qty_increments']) ? (float) $options['child_b_qty_increments'] : null),

@@ -35,6 +35,56 @@ final class StorefrontBlockIntegrationTest extends ConfigurableChildPriceTestCas
         self::assertDoesNotMatchRegularExpression('/(?<!\d)(999|5|1|2)[.,]00/u', $html);
     }
 
+    public function testMapModeKeepsCorePriceBoxAndHidesChildPricesFromConfig(): void
+    {
+        $store = Mage::app()->getStore(1);
+        $configPaths = [
+            'sales/msrp/enabled' => '1',
+            'sales/msrp/apply_for_all' => '1',
+        ];
+        $originalConfig = [];
+        foreach ($configPaths as $path => $value) {
+            $originalConfig[$path] = $store->getConfig($path);
+            $store->setConfig($path, $value);
+        }
+        try {
+            $fixture = $this->createFixture([
+                'child_a_data' => ['tier_price' => [[
+                    'website_id' => 0,
+                    'cust_group' => CustomerGroup::CUST_GROUP_ALL,
+                    'price_qty' => 2,
+                    'price' => 9.0,
+                ]]],
+            ]);
+            $parent = $this->loadProduct((int) $fixture['parent_id']);
+            /** @var Mage_Catalog_Helper_Data $catalogHelper */
+            $catalogHelper = Mage::helper('catalog');
+            self::assertTrue($catalogHelper->canApplyMsrp($parent));
+
+            $block = Mage::app()->getLayout()->createBlock('catalog/product_view_type_configurable');
+            $block->setProduct($parent);
+            $config = Mage::helper('core')->jsonDecode($block->getJsonConfig());
+            self::assertIsArray($config);
+            self::assertArrayNotHasKey('childPrices', $config);
+            self::assertArrayNotHasKey('fromPrice', $config);
+
+            $response = new \Maho\DataObject();
+            (new \MM_ConfigurableChildPrice_Model_Observer())->addConfigurableChildPriceOptions(
+                new \Maho\Event\Observer([
+                    'event' => new \Maho\Event([
+                        'response_object' => $response,
+                        'product' => $parent,
+                    ]),
+                ]),
+            );
+            self::assertNull($response->getAdditionalOptions());
+        } finally {
+            foreach ($originalConfig as $path => $value) {
+                $store->setConfig($path, $value);
+            }
+        }
+    }
+
     public function testJsonConfigContainsChildPriceHtmlTierHtmlAndFromPriceHtml(): void
     {
         $fixture = $this->createFixture([
@@ -58,6 +108,8 @@ final class StorefrontBlockIntegrationTest extends ConfigurableChildPriceTestCas
         self::assertIsArray($config);
 
         $childA = $config['childPrices'][(string) $fixture['child_a_id']];
+        self::assertSame(10.0, (float) $childA['percentBase']);
+        self::assertSame(10.0, (float) $config['fromPrice']['percentBase']);
         self::assertArrayHasKey('priceHtml', $childA);
         self::assertMatchesRegularExpression('/(?<!\d)10[.,]00/u', $childA['priceHtml']);
         self::assertStringNotContainsString('999.00', $childA['priceHtml']);
@@ -65,9 +117,14 @@ final class StorefrontBlockIntegrationTest extends ConfigurableChildPriceTestCas
         self::assertStringContainsString('tier-prices', $childA['tierHtml']);
         self::assertMatchesRegularExpression('/(?<!\d)9[.,]00/u', $childA['tierHtml']);
 
+        self::assertSame([-1.0], array_map('floatval', $childA['tierPrices']));
+        self::assertSame([-1.0], array_map('floatval', $childA['tierPricesInclTax']));
+
         $childB = $config['childPrices'][(string) $fixture['child_b_id']];
         self::assertArrayHasKey('tierHtml', $childB);
         self::assertMatchesRegularExpression('/(?<!\d)18[.,]00/u', $childB['tierHtml']);
+        self::assertSame([-2.0], array_map('floatval', $childB['tierPrices']));
+        self::assertSame([-2.0], array_map('floatval', $childB['tierPricesInclTax']));
 
         self::assertArrayHasKey('priceHtml', $config['fromPrice']);
         self::assertMatchesRegularExpression('/(?<!\d)10[.,]00/u', $config['fromPrice']['priceHtml']);

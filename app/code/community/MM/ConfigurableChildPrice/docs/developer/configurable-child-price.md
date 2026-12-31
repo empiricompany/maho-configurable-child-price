@@ -94,8 +94,10 @@ SPDX-License-Identifier: OSL-3.0
     configurable product's mode changed (Product Prices reindex required).
   - `catalog_product_delete_before`: clear the mode cache for the deleted product and the static price
     caches, then clean the cache tags of its configurable parents.
-  - `cataloginventory_stock_item_save_after`: clear the static price caches and clean the cache tags of
-    the configurable parents of the saved stock item product.
+  - `cataloginventory_stock_item_save_after`: clear the static price caches, clean the cache tags of
+    the configurable parents of the saved stock item product, and log a Product mass-action event with
+    `force_reindex_required` for the child-mode parents so Product Prices partially reindexes them after
+    the Stock Status index; in manual mode the Product Prices process is marked as requiring reindex.
   - `catalog_product_collection_load_after`: preload the mode attribute for configurable products in the
     loaded collection.
   - `controller_action_predispatch_adminhtml_system_config_save` captures the global setting before save;
@@ -117,6 +119,7 @@ SPDX-License-Identifier: OSL-3.0
     option `products` filtering. Price box HTML is rendered from `catalog/product/price.phtml` for the
     selected child with the parent id, store, customer group and tax class, so theme markup, WEEE/FPT
     and minimal price links stay in the template.
+  - When `Mage_Catalog_Helper_Data::canApplyMsrp()` is true for the parent, the configurable block returns the core JSON untouched and the product-view config observer adds no child options; the JS delegates to the original `Product.Config.reloadPrice()` and leaves the core MAP price box and popup behavior intact, without injecting child price or tier HTML.
   - `Block/Catalog/Product/Price`: renders the core price box with the cheapest available child price.
     In listing collections it uses the `price` and `final_price` already provided by the price index and
     falls back to the live cheapest available child only when those index values are absent; it clears
@@ -155,24 +158,40 @@ SPDX-License-Identifier: OSL-3.0
     (falling back to the standard 30-day date when the rule has no end date), otherwise to the child
     special-price validity. It overrides `_getVariantProducts()` to include child special dates in
     child mode and delegates to the core builder in parent mode.
-  - `Model/Api/Observer`: observes `api_product_dto_build` in the `api` area and replaces the regular
-    `variants[*].price` of a configurable product with the child list price from `getVariantPriceMap()`
-    when the parent is in child price mode. The final price keeps the value already calculated by the
-    core with the selected child attributes and the API customer group; parent mode and listings are
-    left unchanged.
+  - `Model/Api/Observer`: observes `api_product_dto_build` and rewrites the main DTO price fields
+    (`price`, `finalPrice`, `minimalPrice`, `specialPrice`, special dates, `tierPrices`,
+    `referencePrice`, `discountPercent`) and `variants[*].price` / `variants[*].referencePrice` from the
+    effective child prices when the parent is in child price mode. Listing responses get the main
+    product prices only; detail responses also get variant prices. Final prices come from the core
+    calculation with the selected child attributes, parent catalog rules and the API customer group.
+    The main `minimalPrice` keeps the core indexed minimum (required custom options and tier prices)
+    and falls back to the child final price only when the core provided none. When Price History
+    override is active, the main `referencePrice` and `discountPercent` use the Price History reference
+    of the parent; variants announce no reduction because child history is not a reliable variant
+    history once parent catalog rules apply. Parent mode is left unchanged.
 - Feed Manager mapper rewrite:
   - `feedmanager/mapper` is rewritten to `MM_ConfigurableChildPrice_Model_FeedManager_Mapper`.
     Core resolves the mapper through `Mage::getModel('feedmanager/mapper', $feed)` in the feed
     generator, batch generator, field discovery (`Feed_Fields`) and the admin CSV, JSON and XML
     preview actions, so generated feeds, batch generation and previews all use the module mapper.
   - `Model/FeedManager/Mapper` extends `Maho_FeedManager_Model_Mapper` and overrides protected
-    `_getVariantPrices()`: in child price mode it returns the selected child's list price, final price
-    (with parent catalog rules applied), special price and special dates, caching child price data per
-    parent. In parent mode it delegates to `parent::_getVariantPrices()`. Both `_applyVariantPrices()`
-    and `_withVariantPrices()` use this method, so dynamic rules see the child prices too. When a child
-    is missing from the loaded map, the fallback uses `getChildById()` with eligibility checks and leaves
-    the variant to the parent implementation when the child is not eligible.
+    `_getVariantPrices()`: in child price mode it returns the selected child's final price (with parent
+    catalog rules applied), special price, special dates and the internal `catalog_price` key with the
+    child list price used by `_withVariantPrices()` for dynamic rules, caching child price data per
+    parent. Under Price History override variants announce no reduction, so `regular_price` equals the
+    child final price while the internal `catalog_price` key keeps the child list price for dynamic
+    rules; with native prices `regular_price` is the child list price. No per-variant Price History
+    reference is loaded, avoiding N+1 queries. In parent mode it delegates to
+    `parent::_getVariantPrices()`. Both `_applyVariantPrices()` and `_withVariantPrices()` use this method,
+    so dynamic rules see the child prices too. When a child is missing from the loaded map, the fallback
+    uses `getChildById()` with eligibility checks and leaves the variant to the parent implementation when
+    the child is not eligible.
 - Content Negotiation observer:
+  - `Model/ContentNegotiation/Observer` observes `catalog_controller_product_init_after`: on markdown
+    requests for child-mode configurable products it sets the product final price and the crossed-out
+    data used by the core summary (main product Price History reference when override is active, no
+    reduction when hidden), so the summary does not combine the child final price with the parent
+    regular price.
   - `Model/ContentNegotiation/Observer` observes `contentnegotiation_product_variants_build`, dispatched
     by `Maho_ContentNegotiation_Model_Renderer_Product::variantTable()` after the core builds the default
     variant rows. Core support was merged via [MahoCommerce/maho#2162](https://github.com/MahoCommerce/maho/pull/2162)
@@ -181,7 +200,10 @@ SPDX-License-Identifier: OSL-3.0
     row matched by child product ID with the child final price from `getVariantPriceMap()` with parent
     catalog rules applied. Rows with `child` null, parent mode and non-configurable products keep the
     core defaults. The core still renders the table, formats prices with `displayPrice()`/`formatPrice()`,
-    escapes cells and caches the document; there is no renderer rewrite.
+    escapes cells and caches the document; there is no renderer rewrite. Variants under Price History
+    override announce no reduction; the product view block hides variant old prices and the listing price
+    block hides the card old price under override, so swatch price deltas cannot mix historical and list
+    prices.
 - Feed Manager core support: upstream PR [MahoCommerce/maho#2161](https://github.com/MahoCommerce/maho/pull/2161)
   was merged in `388d75c14`. The package uses only the `feedmanager/mapper` rewrite; the former
   `feedmanager/generator` and `feedmanager/generator_batch` overrides were removed. Keep the core

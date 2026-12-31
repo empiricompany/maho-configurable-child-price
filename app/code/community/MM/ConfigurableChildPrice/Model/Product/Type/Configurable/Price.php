@@ -200,10 +200,11 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         if (!$child instanceof Mage_Catalog_Model_Product || !$child->getId()) {
             return null;
         }
-        if (!in_array($child->getTypeId(), [
-            Mage_Catalog_Model_Product_Type::TYPE_SIMPLE,
-            Mage_Catalog_Model_Product_Type::TYPE_VIRTUAL,
-        ], true)) {
+        $allowedTypesNode = Mage::app()->getConfig()?->getNode(
+            Mage_Catalog_Helper_Product_Configuration::XML_PATH_CONFIGURABLE_ALLOWED_TYPES,
+        );
+        $allowedTypes = $allowedTypesNode ? array_keys((array) $allowedTypesNode->asArray()) : [];
+        if (!in_array($child->getTypeId(), $allowedTypes, true)) {
             return null;
         }
         if (!$this->isChildOfParent((int) $parent->getId(), $childId)) {
@@ -360,30 +361,172 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             return $cached;
         }
 
-        $children = $this->getChildren($parent);
-        $prices = $this->getChildPrices($parent, $qty);
-        if ($prices === []) {
+        $candidates = $this->getFromPriceCandidates($parent, $qty);
+        if ($candidates['prices'] === []) {
             $this->setCachedFromPrice($parent, $cacheKey, false);
             return null;
         }
 
+        $best = $this->getCheapestPrice($candidates['prices'], $candidates['candidate_ids']);
+        $this->setCachedFromPrice($parent, $cacheKey, $best ?? false);
+        return $best;
+    }
+
+    public function getFromPriceChild(
+        Mage_Catalog_Model_Product $parent,
+        ?float $qty = null,
+    ): ?Mage_Catalog_Model_Product {
+        $candidates = $this->getFromPriceCandidates($parent, $qty);
+        $best = $this->getCheapestPrice($candidates['prices'], $candidates['candidate_ids']);
+        if ($best === null) {
+            return null;
+        }
+        $bestId = null;
+        foreach ($candidates['candidate_ids'] as $childId) {
+            $price = $candidates['prices'][$childId];
+            if (abs($price['final'] - $best['final']) > 0.00005
+                || abs($price['regular'] - $best['regular']) > 0.00005
+            ) {
+                continue;
+            }
+            if ($bestId === null || $childId < $bestId) {
+                $bestId = $childId;
+            }
+        }
+        return $bestId !== null ? ($candidates['children'][$bestId] ?? null) : null;
+    }
+
+    /**
+     * Whether Price History is enabled in override mode for this product's store and customer group.
+     * In that mode the module only announces reductions backed by the main product's history.
+     */
+    public function isPriceHistoryOverrideActive(Mage_Catalog_Model_Product $parent): bool
+    {
+        $store = $this->resolveStore($parent);
+        if ($store === null) {
+            return false;
+        }
+        if (!Mage::helper('core')->isModuleEnabled('Maho_PriceHistory')
+            || !class_exists('Maho_PriceHistory_Model_Applier')
+        ) {
+            return false;
+        }
+        $applier = Mage::getSingleton('pricehistory/applier');
+        if (!$applier instanceof Maho_PriceHistory_Model_Applier) {
+            return false;
+        }
+        return $applier->isApplicable($store, $this->resolveCustomerGroupId($parent));
+    }
+
+    /**
+     * Crossed-out price for a configurable child variant. Under Price History override the child
+     * history is not a reliable history of the variant price once parent catalog rules apply, so the
+     * variant announces no reduction. With native prices the child regular price is returned.
+     */
+    public function getVariantCrossedOutReferencePrice(
+        Mage_Catalog_Model_Product $parent,
+        float $regularPrice,
+    ): ?float {
+        return $this->isPriceHistoryOverrideActive($parent) ? null : $regularPrice;
+    }
+
+    /**
+     * Return the crossed-out price and the display period for a product under Price History when it
+     * overrides native prices, or the native regular price with no period otherwise. Null price means
+     * the store hides the reduction.
+     *
+     * @return array{price: ?float, period_days: ?int}
+     */
+    public function getCrossedOutDisplayData(
+        Mage_Catalog_Model_Product $parent,
+        int $referenceProductId,
+        float $finalPrice,
+        float $regularPrice,
+    ): array {
+        if ($referenceProductId <= 0) {
+            return ['price' => $regularPrice, 'period_days' => null];
+        }
+        $store = $this->resolveStore($parent);
+        if ($store === null) {
+            return ['price' => $regularPrice, 'period_days' => null];
+        }
+        if (!Mage::helper('core')->isModuleEnabled('Maho_PriceHistory')
+            || !class_exists('Maho_PriceHistory_Model_Applier')
+        ) {
+            return ['price' => $regularPrice, 'period_days' => null];
+        }
+        $applier = Mage::getSingleton('pricehistory/applier');
+        if (!$applier instanceof Maho_PriceHistory_Model_Applier) {
+            return ['price' => $regularPrice, 'period_days' => null];
+        }
+        $customerGroupId = $this->resolveCustomerGroupId($parent);
+        if (!$applier->isApplicable($store, $customerGroupId)) {
+            return ['price' => $regularPrice, 'period_days' => null];
+        }
+        $reference = $applier->getReference($referenceProductId, $store, $customerGroupId);
+        if (!$reference instanceof Maho_PriceHistory_Model_Reference) {
+            return ['price' => null, 'period_days' => null];
+        }
+        $referenceFinal = $reference->getFinalPrice();
+        if ($referenceFinal === null || abs($referenceFinal - $finalPrice) >= 0.005) {
+            return ['price' => null, 'period_days' => null];
+        }
+        $referencePrice = $reference->getReferencePrice();
+        if ($referencePrice === null) {
+            return ['price' => null, 'period_days' => null];
+        }
+        return [
+            'price' => (float) $referencePrice,
+            'period_days' => $reference->getCoverageComplete()
+                ? Mage::helper('pricehistory')->getPeriodDays($store->getWebsiteId())
+                : 0,
+        ];
+    }
+
+    /**
+     * Return the crossed-out price for a product under Price History when it overrides native prices,
+     * or the native regular price otherwise. Null means the store hides the reduction.
+     */
+    public function getCrossedOutReferencePrice(
+        Mage_Catalog_Model_Product $parent,
+        int $referenceProductId,
+        float $finalPrice,
+        float $regularPrice,
+    ): ?float {
+        return $this->getCrossedOutDisplayData($parent, $referenceProductId, $finalPrice, $regularPrice)['price'];
+    }
+
+    /**
+     * @return array{
+     *     children: array<int, Mage_Catalog_Model_Product>,
+     *     prices: array<int, ChildPrice>,
+     *     candidate_ids: list<int>
+     * }
+     */
+    private function getFromPriceCandidates(
+        Mage_Catalog_Model_Product $parent,
+        ?float $qty = null,
+    ): array {
+        $prices = $this->getChildPrices($parent, $qty);
+        $childrenById = [];
         $availableIds = [];
         $allIds = [];
-        foreach ($children as $child) {
+        foreach ($this->getChildren($parent) as $child) {
             $childId = (int) $child->getId();
             if (!isset($prices[$childId])) {
                 continue;
             }
+            $childrenById[$childId] = $child;
             $allIds[] = $childId;
             if ($this->isChildAvailable($child)) {
                 $availableIds[] = $childId;
             }
         }
-        $candidateIds = $availableIds !== [] ? $availableIds : $allIds;
-
-        $best = $this->getCheapestPrice($prices, $candidateIds);
-        $this->setCachedFromPrice($parent, $cacheKey, $best ?? false);
-        return $best;
+        return [
+            'children' => $childrenById,
+            'prices' => $prices,
+            'candidate_ids' => $availableIds !== [] ? $availableIds : $allIds,
+        ];
     }
 
     /**

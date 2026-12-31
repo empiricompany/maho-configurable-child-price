@@ -23,6 +23,8 @@ abstract class MahoTestCase extends BaseTestCase
 {
     private bool $bootstrapped = false;
 
+    private static bool $apiAutoloaderRegistered = false;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -30,6 +32,20 @@ abstract class MahoTestCase extends BaseTestCase
         $root = dirname(__DIR__, 2);
         if (!is_file($root . '/app/etc/local.xml')) {
             self::markTestSkipped('No test store installed: run "composer test:db".');
+        }
+
+        if (!self::$apiAutoloaderRegistered) {
+            $apiCodeDir = $root . '/vendor/mahocommerce/maho/app/code/core';
+            spl_autoload_register(static function (string $class) use ($apiCodeDir): void {
+                if (!preg_match('#^(Mage|Maho)\\\\[A-Za-z0-9_]+\\\\Api\\\\#', $class)) {
+                    return;
+                }
+                $file = $apiCodeDir . '/' . str_replace('\\', '/', $class) . '.php';
+                if (is_file($file)) {
+                    require_once $file;
+                }
+            });
+            self::$apiAutoloaderRegistered = true;
         }
 
         Mage::setRoot($root);

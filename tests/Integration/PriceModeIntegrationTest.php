@@ -434,7 +434,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
 
         $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
         $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
-        $dto = new \stdClass();
+        $dto = new \Mage\Catalog\Api\Product();
         $dto->variants = [
             ['id' => (int) $fixture['child_a_id'], 'price' => 12.0, 'finalPrice' => 8.0],
             ['id' => (int) $fixture['child_b_id'], 'price' => 12.0, 'finalPrice' => 20.0],
@@ -454,6 +454,129 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertEqualsWithDelta(20.0, (float) $dto->variants[1]['price'], 0.0001);
         self::assertEqualsWithDelta(8.0, (float) $dto->variants[0]['finalPrice'], 0.0001);
         self::assertEqualsWithDelta(20.0, (float) $dto->variants[1]['finalPrice'], 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $dto->variants[0]['referencePrice'], 0.0001);
+        self::assertNull($dto->variants[1]['referencePrice']);
+        self::assertEqualsWithDelta(10.0, (float) $dto->price, 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $dto->finalPrice, 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $dto->minimalPrice, 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $dto->specialPrice, 0.0001);
+        self::assertNull($dto->specialFromDate);
+        self::assertNull($dto->specialToDate);
+        self::assertEqualsWithDelta(10.0, (float) $dto->referencePrice, 0.0001);
+        self::assertSame(20, $dto->discountPercent);
+        self::assertSame([], $dto->tierPrices);
+    }
+
+    public function testApiObserverUsesQuantityOneTierPriceForMainProduct(): void
+    {
+        $fixture = $this->createFixture();
+        $childA = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['child_a_id']);
+        $childA->setPrice(100.0)->setData('tier_price', [[
+            'website_id' => 0,
+            'cust_group' => \Mage_Customer_Model_Group::CUST_GROUP_ALL,
+            'price_qty' => 1,
+            'price' => 70.0,
+        ]])->save();
+        $childB = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['child_b_id']);
+        $childB->setPrice(80.0)->save();
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        $dto = new \Mage\Catalog\Api\Product();
+        $observer = new \Maho\Event\Observer([
+            'event' => new \Maho\Event([
+                'product' => $parent,
+                'for_listing' => true,
+                'dto' => $dto,
+                'customer_group_id' => \Mage_Customer_Model_Group::NOT_LOGGED_IN_ID,
+            ]),
+        ]);
+
+        (new \MM_ConfigurableChildPrice_Model_Api_Observer())->applyChildVariantPrices($observer);
+
+        self::assertEqualsWithDelta(100.0, (float) $dto->price, 0.0001);
+        self::assertEqualsWithDelta(70.0, (float) $dto->finalPrice, 0.0001);
+        self::assertEqualsWithDelta(70.0, (float) $dto->minimalPrice, 0.0001);
+        self::assertEqualsWithDelta(100.0, (float) $dto->referencePrice, 0.0001);
+        self::assertSame(30, $dto->discountPercent);
+    }
+
+    public function testApiObserverKeepsIndexedMinimalPriceWithRequiredPaidOption(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $parent = Mage::getModel('catalog/product')->setStoreId(0)->load($parentId);
+        $required = Mage::getModel('catalog/product_option')
+            ->setTitle('Required finish')
+            ->setType(\Mage_Catalog_Model_Product_Option::OPTION_TYPE_RADIO)
+            ->setIsRequire(true)
+            ->setSortOrder(3)
+            ->setData('values', [[
+                'title' => 'Required finish',
+                'price' => 3.0,
+                'price_type' => 'fixed',
+                'sku' => '',
+                'sort_order' => 0,
+            ]]);
+        Mage::getService('catalog/product_option')->save($parent, $required);
+        Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
+
+        $collection = Mage::getResourceModel('catalog/product_collection')
+            ->setStoreId(1)
+            ->addIdFilter([$parentId])
+            ->addAttributeToSelect(['name', 'price', 'special_price', 'tax_class_id'])
+            ->addPriceData();
+        $model = $collection->getFirstItem();
+        self::assertSame($parentId, (int) $model->getId());
+        $dto = new \Mage\Catalog\Api\Product();
+        $dto->type = 'configurable';
+        \Mage\Catalog\Api\Product::afterLoad($dto, $model);
+        self::assertEqualsWithDelta(13.0, (float) $dto->minimalPrice, 0.0001);
+
+        $model->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        $observer = new \Maho\Event\Observer([
+            'event' => new \Maho\Event([
+                'product' => $model,
+                'for_listing' => true,
+                'dto' => $dto,
+                'customer_group_id' => \Mage_Customer_Model_Group::NOT_LOGGED_IN_ID,
+            ]),
+        ]);
+
+        (new \MM_ConfigurableChildPrice_Model_Api_Observer())->applyChildVariantPrices($observer);
+
+        self::assertEqualsWithDelta(10.0, (float) $dto->price, 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $dto->finalPrice, 0.0001);
+        self::assertEqualsWithDelta(13.0, (float) $dto->minimalPrice, 0.0001);
+    }
+
+    public function testApiObserverSetsMainProductPricesInChildModeForListing(): void
+    {
+        $fixture = $this->createFixture();
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        $dto = new \Mage\Catalog\Api\Product();
+        $observer = new \Maho\Event\Observer([
+            'event' => new \Maho\Event([
+                'product' => $parent,
+                'for_listing' => true,
+                'dto' => $dto,
+                'customer_group_id' => \Mage_Customer_Model_Group::NOT_LOGGED_IN_ID,
+            ]),
+        ]);
+
+        (new \MM_ConfigurableChildPrice_Model_Api_Observer())->applyChildVariantPrices($observer);
+
+        self::assertEqualsWithDelta(10.0, (float) $dto->price, 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $dto->finalPrice, 0.0001);
+        self::assertEqualsWithDelta(8.0, (float) $dto->specialPrice, 0.0001);
+        self::assertEqualsWithDelta(10.0, (float) $dto->referencePrice, 0.0001);
+        self::assertSame(20, $dto->discountPercent);
+        self::assertSame([], $dto->tierPrices);
     }
 
     public function testApiObserverLeavesParentModeVariantPricesUntouched(): void
@@ -467,7 +590,7 @@ final class PriceModeIntegrationTest extends MahoTestCase
 
         $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
         $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
-        $dto = new \stdClass();
+        $dto = new \Mage\Catalog\Api\Product();
         $dto->variants = [
             ['id' => (int) $fixture['child_a_id'], 'price' => 11.0, 'finalPrice' => 12.0],
             ['id' => (int) $fixture['child_b_id'], 'price' => 22.0, 'finalPrice' => 23.0],
@@ -572,6 +695,17 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
 
         $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        $request = new \Mage_Core_Controller_Request_Http(\Symfony\Component\HttpFoundation\Request::create(
+            '/ccp-test.md',
+            'GET',
+            [],
+            [],
+            [],
+            ['HTTP_ACCEPT' => 'text/markdown'],
+        ));
+        $request->setModuleName('catalog')->setControllerName('product')->setActionName('view');
+        Mage::app()->setRequest($request);
+        Mage::dispatchEvent('catalog_controller_product_init_after', ['product' => $parent]);
         Mage::register('current_product', $parent);
         Mage::register('product', $parent);
         try {
@@ -587,6 +721,11 @@ final class PriceModeIntegrationTest extends MahoTestCase
         $childB = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_b_id']);
         self::assertSame((string) $childA->getSku(), $this->markdownSkuForPrice($markdown, $this->markdownFormattedPrice(8.0)));
         self::assertSame((string) $childB->getSku(), $this->markdownSkuForPrice($markdown, $this->markdownFormattedPrice(20.0)));
+        self::assertStringContainsString(
+            '- Price: ' . $this->markdownFormattedPrice(8.0) . ' (regular price ' . $this->markdownFormattedPrice(10.0) . ')',
+            $markdown,
+        );
+        self::assertStringNotContainsString($this->markdownFormattedPrice(999.0), $markdown);
     }
 
     public function testContentNegotiationRendererKeepsParentDeltaPricesInParentMode(): void
@@ -759,23 +898,139 @@ final class PriceModeIntegrationTest extends MahoTestCase
         );
     }
 
+    public function testFeedAndApiUsePriceHistoryReferenceWhenOverrideEnabled(): void
+    {
+        $fixture = $this->createFixture();
+        $resource = Mage::getResourceSingleton('catalog/product_action');
+        self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
+        $resource->updateAttributes([(int) $fixture['child_a_id']], ['special_price' => 8.0], 1);
+
+        $store = Mage::app()->getStore(1);
+        $config = [
+            'catalog/price_history/enabled' => '1',
+            'catalog/price_history/display_mode' => 'override',
+        ];
+        $originalConfig = [];
+        foreach ($config as $path => $value) {
+            $originalConfig[$path] = $store->getConfig($path);
+            $store->setConfig($path, $value);
+        }
+        $recorder = Mage::getSingleton('pricehistory/recorder');
+        $previousFingerprints = $recorder->getComputedFingerprints();
+        $recorder->saveComputedFingerprints(Mage::helper('pricehistory')->getSettingsFingerprints());
+        $now = gmdate('Y-m-d H:i:s');
+        $referenceRows = [];
+        foreach ([(int) $fixture['parent_id'], (int) $fixture['child_a_id']] as $productId) {
+            $referenceRows[] = [
+                'product_id' => $productId,
+                'website_id' => 1,
+                'customer_group_id' => \Mage_Customer_Model_Group::NOT_LOGGED_IN_ID,
+                'price' => 10.0,
+                'final_price' => 8.0,
+                'min_price' => 8.0,
+                'is_reduced' => 1,
+                'compared_price' => 8.0,
+                'lowest_price' => 12.0,
+                'reference_price' => 12.0,
+                'discount_percent' => 33,
+                'reduction_started_at' => $now,
+                'period_started_at' => $now,
+                'coverage_complete' => 1,
+                'is_noncompliant' => 0,
+                'computed_at' => $now,
+            ];
+        }
+        foreach ($referenceRows as $referenceRow) {
+            $this->adapter()->insert($this->table('pricehistory/reference'), $referenceRow);
+        }
+
+        try {
+            $feed = Mage::getModel('feedmanager/feed')->setPlatform('google')->setStoreId(1)->setTaxMode('excl');
+            $mapper = new \MM_ConfigurableChildPrice_Model_FeedManager_Mapper($feed);
+            $mapper->setExtractGallery(false);
+            $childA = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['child_a_id']);
+            $rowA = $mapper->extractProductData($childA);
+            self::assertEqualsWithDelta(8.0, (float) $rowA['regular_price'], 0.0001);
+            self::assertEqualsWithDelta(8.0, (float) $rowA['final_price'], 0.0001);
+
+            $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+            $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+            $dto = new \Mage\Catalog\Api\Product();
+            $dto->variants = [
+                ['id' => (int) $fixture['child_a_id'], 'price' => 10.0, 'finalPrice' => 8.0],
+                ['id' => (int) $fixture['child_b_id'], 'price' => 20.0, 'finalPrice' => 20.0],
+            ];
+            $observer = new \Maho\Event\Observer([
+                'event' => new \Maho\Event([
+                    'product' => $parent,
+                    'for_listing' => false,
+                    'dto' => $dto,
+                    'customer_group_id' => \Mage_Customer_Model_Group::NOT_LOGGED_IN_ID,
+                ]),
+            ]);
+            (new \MM_ConfigurableChildPrice_Model_Api_Observer())->applyChildVariantPrices($observer);
+
+            self::assertEqualsWithDelta(12.0, (float) $dto->referencePrice, 0.0001);
+            self::assertSame(33, $dto->discountPercent);
+            self::assertNull($dto->variants[0]['referencePrice']);
+            self::assertNull($dto->variants[1]['referencePrice']);
+
+            $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+            $block = Mage::app()->getLayout()->createBlock('catalog/product_view_type_configurable');
+            $block->setProduct($parent);
+            $config = Mage::helper('core')->jsonDecode($block->getJsonConfig());
+            self::assertIsArray($config);
+            self::assertEqualsWithDelta(8.0, (float) $config['fromPrice']['price'], 0.0001);
+            self::assertEqualsWithDelta(12.0, (float) $config['fromPrice']['oldPrice'], 0.0001);
+            self::assertEqualsWithDelta(8.0, (float) $config['childPrices'][$fixture['child_a_id']]['price'], 0.0001);
+            self::assertEqualsWithDelta(8.0, (float) $config['childPrices'][$fixture['child_a_id']]['oldPrice'], 0.0001);
+            self::assertNull($config['variantOldPrices'][$fixture['child_a_id']] ?? null);
+            self::assertStringNotContainsString('old-price', (string) ($config['childPrices'][$fixture['child_a_id']]['priceHtml'] ?? ''));
+
+            $response = new DataObject();
+            (new \MM_ConfigurableChildPrice_Model_Observer())->addConfigurableChildPriceOptions(
+                new \Maho\Event\Observer([
+                    'event' => new \Maho\Event([
+                        'response_object' => $response,
+                        'product' => $parent,
+                    ]),
+                ]),
+            );
+            $options = $response->getAdditionalOptions();
+            self::assertIsArray($options);
+            self::assertEqualsWithDelta(8.0, (float) $options['productPrice'], 0.0001);
+            self::assertEqualsWithDelta(8.0, (float) $options['productOldPrice'], 0.0001);
+        } finally {
+            $this->adapter()->delete($this->table('pricehistory/reference'), [
+                'product_id IN (?)' => [(int) $fixture['parent_id'], (int) $fixture['child_a_id']],
+            ]);
+            $recorder->saveComputedFingerprints($previousFingerprints);
+            foreach ($originalConfig as $path => $value) {
+                $store->setConfig($path, $value);
+            }
+        }
+    }
+
     public function testJsonLdVariantValidityUsesParentCatalogRuleEndDateWhenRuleWins(): void
     {
         $fixture = $this->createFixture();
         $parentId = (int) $fixture['parent_id'];
-        $ruleId = $this->addParentCatalogRule($parentId, 'by_percent', 10.0, '2026-12-31');
+        $locale = Mage::app()->getLocale();
+        $ruleEndDate = $locale->formatDateForDb($locale->utcToStore(1)->modify('+10 days'), withTime: false);
+        $childSpecialEndDate = $locale->formatDateForDb($locale->utcToStore(1)->modify('+20 days'), withTime: false);
+        $ruleId = $this->addParentCatalogRule($parentId, 'by_percent', 10.0, $ruleEndDate);
         $this->loadRuleEventAreas();
 
         $resource = Mage::getResourceSingleton('catalog/product_action');
         self::assertInstanceOf(\Mage_Catalog_Model_Resource_Product_Action::class, $resource);
         $resource->updateAttributes(
             [(int) $fixture['child_a_id']],
-            ['special_price' => 9.5, 'special_to_date' => '2027-12-31'],
+            ['special_price' => 9.5, 'special_to_date' => $childSpecialEndDate],
             0,
         );
         $resource->updateAttributes(
             [(int) $fixture['child_b_id']],
-            ['special_price' => 7.0, 'special_to_date' => '2027-12-31'],
+            ['special_price' => 7.0, 'special_to_date' => $childSpecialEndDate],
             0,
         );
 
@@ -796,12 +1051,12 @@ final class PriceModeIntegrationTest extends MahoTestCase
         // Child A's special 9.5 ends after the parent 10% rule (9.0): the rule is the effective
         // price, so its end date is the validity of the advertised price.
         self::assertSame(
-            '2026-12-31',
+            $ruleEndDate,
             $variantsBySku[(string) $childA->getSku()]['offers']['priceValidUntil'],
         );
         // Child B's special 7.0 is lower than the parent rule, so its own validity applies.
         self::assertSame(
-            '2027-12-31',
+            $childSpecialEndDate,
             $variantsBySku[(string) $childB->getSku()]['offers']['priceValidUntil'],
         );
 

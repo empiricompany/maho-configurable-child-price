@@ -26,6 +26,11 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         if (!$helper->isChildPriceModeForProduct($product)) {
             return $json;
         }
+        /** @var Mage_Catalog_Helper_Data $catalogHelper */
+        $catalogHelper = Mage::helper('catalog');
+        if ($catalogHelper->canApplyMsrp($product)) {
+            return $json;
+        }
 
         $config = Mage::helper('core')->jsonDecode($json);
         if (!is_array($config)) {
@@ -34,6 +39,10 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
 
         $priceModel = $helper->getConfigurablePriceModel($product);
         $childPriceMap = $priceModel->getChildPrices($product);
+        $priceChildrenById = [];
+        foreach ($priceModel->getChildren($product) as $priceChild) {
+            $priceChildrenById[(int) $priceChild->getId()] = $priceChild;
+        }
         $childPrices = [];
         foreach ($this->getAllowProducts() as $child) {
             if (!$child instanceof Mage_Catalog_Model_Product || !$priceModel->isChildAvailable($child)) {
@@ -43,27 +52,31 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
             if (!isset($childPriceMap[$childId])) {
                 continue;
             }
-            $displayPrices = $this->getDisplayPrices(
+            $tierChild = $priceChildrenById[$childId] ?? $child;
+            $displayPrices = $this->getVariantDisplayPrices(
                 $product,
-                $child,
                 $childPriceMap[$childId]['final'],
                 $childPriceMap[$childId]['regular'],
             );
             $entry = [
                 'price' => $displayPrices['price'],
                 'oldPrice' => $displayPrices['oldPrice'],
+                'percentBase' => $displayPrices['percentBase'],
             ];
             $priceHtml = $this->getChildPriceHtml($child, $product, $childPriceMap[$childId]);
             if ($priceHtml !== '') {
                 $entry['priceHtml'] = $priceHtml;
             }
-            if ($this->hasChildTierPrices($child)) {
-                $tierHtml = $this->getChildTierPriceHtml($child, $product, $childPriceMap[$childId]);
+            if ($this->hasChildTierPrices($tierChild)) {
+                $tierHtml = $this->getChildTierPriceHtml($tierChild, $product, $childPriceMap[$childId]);
                 if ($tierHtml !== '') {
                     $entry['tierHtml'] = $tierHtml;
+                    $tierData = $this->getChildTierPriceDeltas($tierChild, $product, $childPriceMap[$childId]);
+                    $entry['tierPrices'] = $tierData['tierPrices'];
+                    $entry['tierPricesInclTax'] = $tierData['tierPricesInclTax'];
                 }
             }
-            $qtyIncrements = $this->getChildQtyIncrements($child);
+            $qtyIncrements = $this->getChildQtyIncrements($tierChild);
             if ($qtyIncrements !== null) {
                 $entry['qtyIncrements'] = $qtyIncrements;
             }
@@ -79,11 +92,12 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
                 $from['regular'],
             );
         } else {
-            $fromDisplayPrices = ['price' => 0.0, 'oldPrice' => 0.0];
+            $fromDisplayPrices = ['price' => 0.0, 'oldPrice' => 0.0, 'percentBase' => 0.0];
         }
         $fromPrice = [
             'price' => $fromDisplayPrices['price'],
             'oldPrice' => $fromDisplayPrices['oldPrice'],
+            'percentBase' => $fromDisplayPrices['percentBase'],
         ];
         $fromPriceHtml = $this->getFromPriceHtml($product, $from);
         if ($fromPriceHtml !== '') {
@@ -95,6 +109,12 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         $config['basePrice'] = $fromPrice['price'];
         $config['oldPrice'] = $fromPrice['oldPrice'];
         $config['labels'] = $this->getPriceBoxLabels();
+        if (isset($config['taxConfig']) && is_array($config['taxConfig'])) {
+            $config['taxConfig']['pricePrecision'] = (int) Mage::app()
+                ->getStore($product->getStoreId())
+                ->getPricePrecision();
+            $config['taxConfig']['appliedRates'] = $this->getAppliedTaxRates($product);
+        }
         if (isset($config['variantOldPrices']) && is_array($config['variantOldPrices'])) {
             foreach ($childPrices as $childId => $entry) {
                 $config['variantOldPrices'][$childId] = $entry['oldPrice'] > $entry['price']
@@ -123,18 +143,50 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         return Mage::helper('core')->jsonEncode($config);
     }
 
-    protected function roundConvertedPrice(Mage_Catalog_Model_Product $product, float $price): float
+    /**
+     * Tax rates applied to the product, used by the JS percent option recalculation to round each tax
+     * independently like Mage_Tax_Helper_Data::_calculatePriceInclTaxWithMultipleRates().
+     *
+     * @return list<array{percent: float}>
+     */
+    protected function getAppliedTaxRates(Mage_Catalog_Model_Product $product): array
+    {
+        try {
+            $taxCalculation = Mage::getSingleton('tax/calculation');
+            if (!$taxCalculation->getCustomer() && Mage::registry('current_customer')) {
+                $taxCalculation->setCustomer(Mage::registry('current_customer'));
+            }
+            $request = $taxCalculation->getRateRequest();
+            $request->setProductClassId($product->getTaxClassId());
+            $rates = [];
+            foreach ($taxCalculation->getAppliedRates($request) as $rate) {
+                $rates[] = ['percent' => (float) ($rate['percent'] ?? 0.0)];
+            }
+            return $rates;
+        } catch (\Throwable $e) {
+            Mage::logException($e);
+            return [];
+        }
+    }
+
+    protected function convertPrice(Mage_Catalog_Model_Product $product, float $price): float
     {
         $store = Mage::app()->getStore($product->getStoreId());
-        return $store->roundPrice((float) $store->convertPrice($price));
+        return (float) $store->convertPrice($price);
+    }
+
+    protected function roundConvertedPrice(Mage_Catalog_Model_Product $product, float $price): float
+    {
+        return Mage::app()->getStore($product->getStoreId())->roundPrice($this->convertPrice($product, $price));
     }
 
     /**
      * Price and old price sent to the client. When Maho_PriceHistory applies, the old price is the crossed-out
      * price of the history; when the store announces no reduction, the old price equals the price so the price
-     * box stays empty of old price and badge.
+     * box stays empty of old price and badge. percentBase is the unrounded converted final price used to
+     * calculate percent custom options in the same order as the core: percentage first, then conversion.
      *
-     * @return array{price: float, oldPrice: float}
+     * @return array{price: float, oldPrice: float, percentBase: float}
      */
     protected function getDisplayPrices(
         Mage_Catalog_Model_Product $parent,
@@ -143,18 +195,70 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         float $regular,
     ): array {
         $price = $this->roundConvertedPrice($parent, $final);
+        $percentBase = $this->convertPrice($parent, $final);
         if (!$source->hasData('crossed_out_price')) {
-            return ['price' => $price, 'oldPrice' => $this->roundConvertedPrice($parent, $regular)];
+            return [
+                'price' => $price,
+                'oldPrice' => $this->roundConvertedPrice($parent, $regular),
+                'percentBase' => $percentBase,
+            ];
         }
         $crossedOut = $source->getData('crossed_out_price');
         $crossedOutFinal = $source->getData('crossed_out_final_price');
         if ($crossedOut === null
             || ($crossedOutFinal !== null && abs((float) $crossedOutFinal - $final) >= 0.005)
         ) {
-            return ['price' => $price, 'oldPrice' => $price];
+            return ['price' => $price, 'oldPrice' => $price, 'percentBase' => $percentBase];
         }
         $oldPrice = $this->roundConvertedPrice($parent, (float) $crossedOut);
-        return ['price' => $price, 'oldPrice' => $oldPrice > $price ? $oldPrice : $price];
+        return [
+            'price' => $price,
+            'oldPrice' => $oldPrice > $price ? $oldPrice : $price,
+            'percentBase' => $percentBase,
+        ];
+    }
+
+    /**
+     * Variant price and old price sent to the client. Under Price History override the child reference
+     * is not announced for configurable variants, so the old price equals the price.
+     *
+     * @return array{price: float, oldPrice: float, percentBase: float}
+     */
+    protected function getVariantDisplayPrices(
+        Mage_Catalog_Model_Product $parent,
+        float $final,
+        float $regular,
+    ): array {
+        $price = $this->roundConvertedPrice($parent, $final);
+        $percentBase = $this->convertPrice($parent, $final);
+        /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
+        $helper = Mage::helper('configurablechildprice');
+        if ($helper->getConfigurablePriceModel($parent)->isPriceHistoryOverrideActive($parent)) {
+            return ['price' => $price, 'oldPrice' => $price, 'percentBase' => $percentBase];
+        }
+        return [
+            'price' => $price,
+            'oldPrice' => $this->roundConvertedPrice($parent, $regular),
+            'percentBase' => $percentBase,
+        ];
+    }
+
+    protected function prepareVariantPriceHistory(
+        Mage_Catalog_Model_Product $render,
+        Mage_Catalog_Model_Product $parent,
+        float $final,
+    ): void {
+        /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
+        $helper = Mage::helper('configurablechildprice');
+        if ($helper->getConfigurablePriceModel($parent)->isPriceHistoryOverrideActive($parent)) {
+            $render->setData('crossed_out_price', null);
+            $render->setData('crossed_out_final_price', $final);
+            $render->setData('crossed_out_price_period_days', null);
+            return;
+        }
+        $render->unsetData('crossed_out_price');
+        $render->unsetData('crossed_out_final_price');
+        $render->unsetData('crossed_out_price_period_days');
     }
 
     /**
@@ -180,6 +284,7 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         $render->setData('minimal_price', null);
         $render->setData('tier_price', []);
         $render->setData('group_price', []);
+        $this->prepareVariantPriceHistory($render, $parent, (float) $childPrice['final']);
         return $this->renderPriceBoxHtml($render);
     }
 
@@ -245,6 +350,52 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
             ? $viewBlock->getTierPriceTemplate()
             : 'catalog/product/view/tierprices.phtml';
 
+        $renderChild = $this->createChildRenderProduct($child, $parent, $childPrice);
+
+        $block = $layout->createBlock('configurablechildprice/catalog_product_price')
+            ->setTemplate($template)
+            ->setProduct($renderChild)
+            ->setInGrouped($renderChild->isGrouped())
+            ->setParent($parent);
+        return trim((string) $block->toHtml());
+    }
+
+    /**
+     * Price deltas for the selected child, relative to its final price. Product.OptionsPrice adds them
+     * to the displayed price (which includes custom options) when refreshing the tier price table.
+     *
+     * @param array{final: float, regular: float, raw_final: float} $childPrice
+     * @return array{tierPrices: list<float>, tierPricesInclTax: list<float>}
+     */
+    protected function getChildTierPriceDeltas(
+        Mage_Catalog_Model_Product $child,
+        Mage_Catalog_Model_Product $parent,
+        array $childPrice,
+    ): array {
+        $renderChild = $this->createChildRenderProduct($child, $parent, $childPrice);
+        /** @var Mage_Catalog_Helper_Product_Type_Composite $compositeHelper */
+        $compositeHelper = Mage::helper('catalog/product_type_composite');
+        $jsonConfig = $compositeHelper->prepareJsonProductConfig($renderChild);
+        return [
+            'tierPrices' => array_values(array_map(
+                static fn(mixed $value): float => (float) $value,
+                $jsonConfig['tierPrices'],
+            )),
+            'tierPricesInclTax' => array_values(array_map(
+                static fn(mixed $value): float => (float) $value,
+                $jsonConfig['tierPricesInclTax'],
+            )),
+        ];
+    }
+
+    /**
+     * @param array{final: float, regular: float, raw_final: float} $childPrice
+     */
+    protected function createChildRenderProduct(
+        Mage_Catalog_Model_Product $child,
+        Mage_Catalog_Model_Product $parent,
+        array $childPrice,
+    ): Mage_Catalog_Model_Product {
         $renderChild = clone $child;
         $renderChild->setStoreId((int) $parent->getStoreId());
         $renderChild->setData('price', (float) $childPrice['regular']);
@@ -253,13 +404,8 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         if ($parent->getCustomerGroupId() !== null) {
             $renderChild->setCustomerGroupId($parent->getCustomerGroupId());
         }
-
-        $block = $layout->createBlock('configurablechildprice/catalog_product_price')
-            ->setTemplate($template)
-            ->setProduct($renderChild)
-            ->setInGrouped($renderChild->isGrouped())
-            ->setParent($parent);
-        return trim((string) $block->toHtml());
+        $this->prepareVariantPriceHistory($renderChild, $parent, (float) $childPrice['final']);
+        return $renderChild;
     }
 
     protected function getChildQtyIncrements(Mage_Catalog_Model_Product $child): ?float

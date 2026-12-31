@@ -81,6 +81,11 @@ class MM_ConfigurableChildPrice_Block_Catalog_Product_Price extends Mage_Catalog
             $clone->setData('tier_price', []);
             $clone->setData('group_price', []);
         }
+        if ($this->getDisplayMinimalPrice() && $priceModel->isPriceHistoryOverrideActive($originalProduct)) {
+            $clone->setData('crossed_out_price', null);
+            $clone->setData('crossed_out_final_price', null);
+            $clone->setData('crossed_out_price_period_days', null);
+        }
         $renderProduct = $clone;
 
         $this->setData('product', $renderProduct);

@@ -99,7 +99,9 @@ class MM_ConfigurableChildPrice_Model_Observer
             if (!$item instanceof Mage_CatalogInventory_Model_Stock_Item) {
                 return;
             }
-            $this->cleanParentCaches($this->getParentIds((int) $item->getProductId()));
+            $parentIds = $this->getParentIds((int) $item->getProductId());
+            $this->cleanParentCaches($parentIds);
+            $this->scheduleParentPriceReindex($parentIds);
         } catch (\Throwable $e) {
             Mage::logException($e);
         }
@@ -182,6 +184,7 @@ class MM_ConfigurableChildPrice_Model_Observer
             $response = $event->getResponseObject();
             /** @var Mage_Catalog_Model_Product|null $product */
             $product = $event->getData('product');
+            $fromListing = $product instanceof Mage_Catalog_Model_Product;
             if (!$product instanceof Mage_Catalog_Model_Product) {
                 $product = Mage::registry('current_product');
             }
@@ -194,6 +197,11 @@ class MM_ConfigurableChildPrice_Model_Observer
             /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
             $helper = Mage::helper('configurablechildprice');
             if (!$helper->isChildPriceModeForProduct($product)) {
+                return;
+            }
+            /** @var Mage_Catalog_Helper_Data $catalogHelper */
+            $catalogHelper = Mage::helper('catalog');
+            if ($catalogHelper->canApplyMsrp($product)) {
                 return;
             }
 
@@ -210,6 +218,11 @@ class MM_ConfigurableChildPrice_Model_Observer
             $clone->setFinalPrice((float) $from['final']);
             $clone->setData('tier_price', []);
             $clone->setData('group_price', []);
+            if ($fromListing && $priceModel->isPriceHistoryOverrideActive($product)) {
+                $clone->setData('crossed_out_price', null);
+                $clone->setData('crossed_out_final_price', null);
+                $clone->setData('crossed_out_price_period_days', null);
+            }
 
             /** @var Mage_Catalog_Helper_Product_Type_Composite $compositeHelper */
             $compositeHelper = Mage::helper('catalog/product_type_composite');
@@ -255,6 +268,39 @@ class MM_ConfigurableChildPrice_Model_Observer
         } catch (\Throwable $e) {
             Mage::logException($e);
         }
+    }
+
+    /**
+     * Queue a partial Product Prices reindex for the child-mode parents whose stock-aware price
+     * changed. The event is processed after the Stock Status index, so the aggregate reads fresh
+     * stock_status; in manual mode the price indexer process is marked as requiring reindex.
+     *
+     * @param list<int> $parentIds
+     */
+    private function scheduleParentPriceReindex(array $parentIds): void
+    {
+        if ($parentIds === []) {
+            return;
+        }
+        /** @var MM_ConfigurableChildPrice_Helper_Data $helper */
+        $helper = Mage::helper('configurablechildprice');
+        $childModeParentIds = [];
+        foreach ($parentIds as $parentId) {
+            if ($helper->isChildPriceModeForProductId($parentId)) {
+                $childModeParentIds[] = $parentId;
+            }
+        }
+        if ($childModeParentIds === []) {
+            return;
+        }
+        $massObject = new \Maho\DataObject();
+        $massObject->setAttributesData(['force_reindex_required' => 1]);
+        $massObject->setProductIds($childModeParentIds);
+        Mage::getSingleton('index/indexer')->logEvent(
+            $massObject,
+            Mage_Catalog_Model_Product::ENTITY,
+            Mage_Index_Model_Event::TYPE_MASS_ACTION,
+        );
     }
 
     /**

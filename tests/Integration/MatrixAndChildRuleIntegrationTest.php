@@ -112,6 +112,26 @@ final class MatrixAndChildRuleIntegrationTest extends ConfigurableChildPriceTest
         self::assertEqualsWithDelta(10.0, (float) $row['min_price'], 0.0001);
     }
 
+    public function testDownloadableChildIsAcceptedAsAllowedConfigurableType(): void
+    {
+        $fixture = $this->createFixture([
+            'child_b_type' => \Mage_Downloadable_Model_Product_Type::TYPE_DOWNLOADABLE,
+            'child_b_price' => 25.0,
+        ]);
+        $parent = $this->loadProduct((int) $fixture['parent_id']);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $child = $this->loadProduct((int) $fixture['child_b_id']);
+
+        self::assertSame(\Mage_Downloadable_Model_Product_Type::TYPE_DOWNLOADABLE, $child->getTypeId());
+        $priceModel = $this->childPriceModel($parent);
+        $resolved = $priceModel->getChildById((int) $fixture['child_b_id'], $parent, true);
+        self::assertNotNull($resolved);
+        self::assertSame((int) $fixture['child_b_id'], (int) $resolved->getId());
+
+        $parent->addCustomOption('simple_product', (string) $fixture['child_b_id']);
+        self::assertEqualsWithDelta(25.0, (float) $priceModel->getFinalPrice(null, $parent), 0.0001);
+    }
+
     public function testChildCatalogRuleAppliesWhenSpecialIsAbsentAndIsIgnoredWhenSpecialIsLower(): void
     {
         $fixture = $this->createFixture([

@@ -12,6 +12,7 @@ declare(strict_types=1);
  * @phpstan-type FeedChildPrice array{
  *     final: float,
  *     regular: float,
+ *     catalog_price: float,
  *     special_price: ?float,
  *     special_from_date: ?string,
  *     special_to_date: ?string,
@@ -55,7 +56,7 @@ class MM_ConfigurableChildPrice_Model_FeedManager_Mapper extends Maho_FeedManage
 
         return [
             'final_price' => $childData['final'],
-            'catalog_price' => $regularPrice,
+            'catalog_price' => max(0.0, $childData['catalog_price']),
             'regular_price' => $regularPrice,
             'special_price' => $specialPrice,
             'price' => $childData['final'],
@@ -117,10 +118,14 @@ class MM_ConfigurableChildPrice_Model_FeedManager_Mapper extends Maho_FeedManage
         MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price $priceModel,
     ): array {
         $specialPrice = $child->getSpecialPrice();
+        $final = $priceModel->getEffectiveChildFinalPrice($parent, $child);
+        $catalogPrice = (float) ($child->getPrice() ?? 0.0);
+        $crossedOut = $priceModel->getVariantCrossedOutReferencePrice($parent, $catalogPrice);
 
         return [
-            'final' => $priceModel->getEffectiveChildFinalPrice($parent, $child),
-            'regular' => (float) ($child->getPrice() ?? 0.0),
+            'final' => $final,
+            'regular' => $crossedOut ?? $final,
+            'catalog_price' => $catalogPrice,
             'special_price' => $specialPrice === null ? null : (float) $specialPrice,
             'special_from_date' => $child->getSpecialFromDate(),
             'special_to_date' => $child->getSpecialToDate(),
