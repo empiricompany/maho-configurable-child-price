@@ -8,8 +8,14 @@
 
 declare(strict_types=1);
 
-class MM_ConfigurableChildPrice_Model_Resource_Product_Mode extends MM_ConfigurableChildPrice_Model_Resource_Abstract
+class MM_ConfigurableChildPrice_Model_Resource_Product_Mode extends Mage_Core_Model_Resource_Db_Abstract
 {
+    #[\Override]
+    protected function _construct(): void
+    {
+        $this->_setResource('core');
+    }
+
     /**
      * @param list<int> $productIds
      * @return array<int, int|string|null>

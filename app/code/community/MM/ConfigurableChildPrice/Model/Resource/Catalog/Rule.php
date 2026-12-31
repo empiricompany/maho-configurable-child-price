@@ -8,8 +8,14 @@
 
 declare(strict_types=1);
 
-class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends MM_ConfigurableChildPrice_Model_Resource_Abstract
+class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends Mage_Core_Model_Resource_Db_Abstract
 {
+    #[\Override]
+    protected function _construct(): void
+    {
+        $this->_setResource('core');
+    }
+
     /**
      * Return the active catalog rule steps for one parent product with their end dates.
      *
@@ -25,15 +31,13 @@ class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends MM_Configura
         if (!$adapter) {
             return [];
         }
-        /** @var Mage_Core_Model_Resource $coreResource */
-        $coreResource = Mage::getSingleton('core/resource');
         $select = $adapter->select()
             ->from(
-                ['rp' => $coreResource->getTableName('catalogrule/rule_product')],
+                ['rp' => $this->getTable('catalogrule/rule_product')],
                 ['action_operator', 'action_amount', 'action_stop'],
             )
             ->join(
-                ['r' => $coreResource->getTableName('catalogrule/rule')],
+                ['r' => $this->getTable('catalogrule/rule')],
                 'r.rule_id = rp.rule_id',
                 ['rule_to_date' => 'to_date'],
             )
@@ -61,16 +65,14 @@ class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends MM_Configura
      */
     public function getRuleStepsByScope(string $coaTable, string $websiteDateTable): array
     {
-        $adapter = $this->_getReadAdapter();
+        $adapter = $this->_getWriteAdapter();
         if (!$adapter) {
             return [];
         }
-        /** @var Mage_Core_Model_Resource $coreResource */
-        $coreResource = Mage::getSingleton('core/resource');
         $select = $adapter->select()
             ->distinct(true)
             ->from(
-                ['rp' => $coreResource->getTableName('catalogrule/rule_product')],
+                ['rp' => $this->getTable('catalogrule/rule_product')],
                 [
                     'product_id',
                     'website_id',
@@ -83,7 +85,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends MM_Configura
                 ],
             )
             ->join(
-                ['r' => $coreResource->getTableName('catalogrule/rule')],
+                ['r' => $this->getTable('catalogrule/rule')],
                 'r.rule_id = rp.rule_id',
                 ['rule_to_date' => 'to_date'],
             )
