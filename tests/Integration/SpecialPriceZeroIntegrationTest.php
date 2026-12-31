@@ -121,7 +121,6 @@ final class SpecialPriceZeroIntegrationTest extends ConfigurableChildPriceTestCa
         $listingBlock->setData('display_minimal_price', true);
         $listingBlock->setProduct($parent);
         $html = $listingBlock->toHtml();
-        self::assertStringContainsString('configurablechildprice-from', $html);
         self::assertMatchesRegularExpression('/(?<!\d)0[.,]00/u', $html);
         self::assertDoesNotMatchRegularExpression('/(?<!\d)999[.,]00/u', $html);
 

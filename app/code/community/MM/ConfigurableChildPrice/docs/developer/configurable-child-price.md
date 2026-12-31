@@ -105,9 +105,7 @@ SPDX-License-Identifier: OSL-3.0
   - `catalog_product_view_config`: replace `OptionsPrice` prices with the cheapest child price and clear
     parent tier prices in child mode.
   - `controller_action_layout_load_before` (frontend): add `configurablechildprice_product_view`
-    (CSS and `product.js`) only for a child-mode configurable product view, and
-    `configurablechildprice_listing` (CSS only) on catalog listing routes. The listing CSS is small and
-    loaded on every listing page so per-product overrides work also when the global setting is off.
+    (`product.js`) only for a child-mode configurable product view.
 - Price indexer resource `Model/Resource/Product/Indexer/Price/Configurable.php` only computes the
   index rows.
 - Storefront overrides:
@@ -119,18 +117,15 @@ SPDX-License-Identifier: OSL-3.0
     option `products` filtering. Price box HTML is rendered from `catalog/product/price.phtml` for the
     selected child with the parent id, store, customer group and tax class, so theme markup, WEEE/FPT
     and minimal price links stay in the template.
-  - `Block/Catalog/Product/Price`: wraps the price box in `.configurablechildprice-price` with the
-    `From` label in listing contexts (`display_minimal_price` enabled, unless the template already renders
-    `.minimal-price-link`), without inspecting template sources or injecting markup with a regex.
+  - `Block/Catalog/Product/Price`: renders the core price box with the cheapest available child price.
     In listing collections it uses the `price` and `final_price` already provided by the price index and
     falls back to the live cheapest available child only when those index values are absent; it clears
     inherited `minimal_price`, `tier_price` and `group_price` on the clone in both branches, and returns
     an empty tier price block for the parent in child mode, matching both the configured product view
-    tier template and the core default template. The product detail page
-    shows the cheapest child prices without the `From` label. When the product carries a selected child in
+    tier template and the core default template. When the product carries a selected child in
     its custom options, as on the wishlist page, sidebar and shared wishlist, it renders that child's
     regular price and the configured final price (including parent custom options and rules) instead of
-    the starting `From` price.
+    the child "from" price.
   - Quantity increments: the core `cataloginventory/qtyincrements` block renders the increments message
     through the stock item rewrite. The JS identifies the server-rendered message inside the product
     form's `.add-to-cart-wrapper .product-pricing` container and adds the

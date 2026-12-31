@@ -163,18 +163,6 @@ class MM_ConfigurableChildPrice_Model_Observer
                 && $helper->isChildPriceModeForProduct($product)
             ) {
                 $update->addHandle('configurablechildprice_product_view');
-                return;
-            }
-
-            $action = $event->getAction();
-            if ($action instanceof Mage_Core_Controller_Varien_Action
-                && in_array($action->getFullActionName(), [
-                    'catalog_category_view',
-                    'catalogsearch_result_index',
-                    'catalog_product_compare_index',
-                ], true)
-            ) {
-                $update->addHandle('configurablechildprice_listing');
             }
         } catch (\Throwable $e) {
             Mage::logException($e);

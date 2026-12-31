@@ -24,62 +24,31 @@ final class LayoutAssetsIntegrationTest extends ConfigurableChildPriceTestCase
         $fixture = $this->createFixture(['parent_mode' => Helper::MODE_CHILD]);
         $parent = $this->loadProduct((int) $fixture['parent_id']);
 
-        $handles = $this->layoutHandlesForProduct($parent, 'catalog_product_view');
+        $handles = $this->layoutHandlesForProduct($parent);
         self::assertContains('configurablechildprice_product_view', $handles);
-        self::assertNotContains('configurablechildprice_listing', $handles);
 
         $child = $this->loadProduct((int) $fixture['child_a_id']);
-        $handles = $this->layoutHandlesForProduct($child, 'catalog_product_view');
+        $handles = $this->layoutHandlesForProduct($child);
         self::assertNotContains('configurablechildprice_product_view', $handles);
-        self::assertNotContains('configurablechildprice_listing', $handles);
 
         $this->setGlobalEnabled(true);
         $resource = Mage::getResourceSingleton('catalog/product_action');
         $resource->updateAttributes([(int) $fixture['parent_id']], ['configurable_child_price_mode' => Helper::MODE_PARENT], 0);
         $parent = $this->loadProduct((int) $fixture['parent_id']);
-        $handles = $this->layoutHandlesForProduct($parent, 'catalog_product_view');
+        $handles = $this->layoutHandlesForProduct($parent);
         self::assertNotContains('configurablechildprice_product_view', $handles);
-        self::assertNotContains('configurablechildprice_listing', $handles);
-    }
-
-    public function testCatalogListingAddsCssHandleOnListingPages(): void
-    {
-        foreach ([true, false] as $globalEnabled) {
-            $this->setGlobalEnabled($globalEnabled);
-            foreach (['catalog_category_view', 'catalogsearch_result_index', 'catalog_product_compare_index'] as $actionName) {
-                $handles = $this->layoutHandlesForProduct(null, $actionName);
-                self::assertContains('configurablechildprice_listing', $handles, $actionName);
-                self::assertNotContains('configurablechildprice_product_view', $handles, $actionName);
-            }
-            $handles = $this->layoutHandlesForProduct(null, 'checkout_cart_index');
-            self::assertNotContains('configurablechildprice_listing', $handles);
-            self::assertNotContains('configurablechildprice_product_view', $handles);
-        }
     }
 
     /**
      * @return list<string>
      */
-    private function layoutHandlesForProduct(?\Mage_Catalog_Model_Product $product, string $fullActionName): array
+    private function layoutHandlesForProduct(\Mage_Catalog_Model_Product $product): array
     {
-        if ($product !== null) {
-            Mage::register('current_product', $product, true);
-        } else {
-            Mage::unregister('current_product');
-        }
+        Mage::register('current_product', $product, true);
         try {
             $layout = new \Mage_Core_Model_Layout();
-            $action = new class ($fullActionName) extends \Mage_Core_Controller_Varien_Action {
-                public function __construct(private string $name) {}
-
-                #[\Override]
-                public function getFullActionName(string $delimiter = '_'): string
-                {
-                    return $this->name;
-                }
-            };
             $observer = new Observer([
-                'event' => new Event(['layout' => $layout, 'action' => $action]),
+                'event' => new Event(['layout' => $layout]),
             ]);
             (new PackageObserver())->addChildPriceLayoutHandle($observer);
 

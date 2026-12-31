@@ -42,7 +42,6 @@ class MM_ConfigurableChildPrice_Block_Catalog_Product_Price extends Mage_Catalog
         $originalProduct = $product;
         $priceModel = $helper->getConfigurablePriceModel($originalProduct);
         $selectedChild = $priceModel->getSelectedChild($originalProduct);
-        $isFromPrice = $selectedChild === null;
         $clone = clone $originalProduct;
         if ($selectedChild !== null) {
             $selectedChildId = (int) $selectedChild->getId();
@@ -86,22 +85,9 @@ class MM_ConfigurableChildPrice_Block_Catalog_Product_Price extends Mage_Catalog
 
         $this->setData('product', $renderProduct);
         try {
-            $html = parent::_toHtml();
+            return parent::_toHtml();
         } finally {
             $this->setData('product', $originalProduct);
         }
-
-        if ($isFromPrice
-            && $this->getDisplayMinimalPrice()
-            && $html !== ''
-            && !str_contains($html, 'minimal-price-link')
-        ) {
-            $label = '<span class="price-label configurablechildprice-from">'
-                . $this->escapeHtml($this->__('From'))
-                . '</span>';
-            $html = '<div class="configurablechildprice-price">' . $label . $html . '</div>';
-        }
-
-        return $html;
     }
 }

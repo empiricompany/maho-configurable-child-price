@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Storefront price block, listing From label, price/tier HTML config and server qty increments.
+ * Storefront price block, price/tier HTML config and server qty increments.
  *
  * SPDX-FileCopyrightText: 2026 Tony MageMEGA <https://magemega.com>
  * SPDX-License-Identifier: OSL-3.0
@@ -16,7 +16,7 @@ use Mage_Customer_Model_Group as CustomerGroup;
 
 final class StorefrontBlockIntegrationTest extends ConfigurableChildPriceTestCase
 {
-    public function testListingPriceBlockRendersFromLabelAndClearsInheritedPrices(): void
+    public function testListingPriceBlockUsesChildPricesAndClearsInheritedPrices(): void
     {
         $fixture = $this->createFixture();
         $parent = $this->loadProduct((int) $fixture['parent_id']);
@@ -30,8 +30,7 @@ final class StorefrontBlockIntegrationTest extends ConfigurableChildPriceTestCas
         $block->setProduct($parent);
         $html = $block->toHtml();
 
-        self::assertStringContainsString('configurablechildprice-price', $html);
-        self::assertStringContainsString('configurablechildprice-from', $html);
+        self::assertStringNotContainsString('configurablechildprice-from', $html);
         self::assertMatchesRegularExpression('/(?<!\d)10[.,]00/u', $html);
         self::assertDoesNotMatchRegularExpression('/(?<!\d)(999|5|1|2)[.,]00/u', $html);
     }
