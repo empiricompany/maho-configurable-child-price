@@ -24,8 +24,8 @@ SPDX-License-Identifier: OSL-3.0
   `isChildPriceModeForProduct()`, `isChildPriceModeForProductId()`, `getConfigurablePriceModel()`.
   `preloadProductModes()` loads the mode of configurable products in a collection through the
   `configurablechildprice/product_mode` resource model with one query, caching absent rows as the
-  default mode; the `catalog_product_collection_load_after` observer calls it for configurable products
-  in loaded collections.
+  default mode; the `catalog_product_collection_load_after` observer calls it only for configurable
+  products whose mode attribute is not already loaded in the collection.
 - Price model rewrite `catalog/product_type_configurable_price` (`MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price`):
   `isChildPriceMode()`, `getSelectedChild()`, `getChildById()`, `getChildren()`, `isChildAvailable()`,
   `getChildPrices()`, `getFromPrice()`, `getCheapestPrice()`, `getVariantPriceMap()`, `prepareChild()`,
@@ -104,7 +104,7 @@ SPDX-License-Identifier: OSL-3.0
     `force_reindex_required` for the child-mode parents so Product Prices partially reindexes them after
     the Stock Status index; in manual mode the Product Prices process is marked as requiring reindex.
   - `catalog_product_collection_load_after`: preload the mode attribute for configurable products in the
-    loaded collection.
+    collection that do not already have it loaded.
   - `controller_action_predispatch_adminhtml_system_config_save` captures the global setting before save;
     `admin_system_config_changed_section_catalog` returns early when the setting did not change, and
     otherwise clears the mode cache and `catalog_product` cache tag and shows an admin notice that

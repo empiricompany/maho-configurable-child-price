@@ -22,7 +22,9 @@ class MM_ConfigurableChildPrice_Model_Observer
             }
             $ids = [];
             foreach ($collection as $product) {
-                if ($product->getTypeId() === Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE) {
+                if ($product->getTypeId() === Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE
+                    && !$product->hasData(MM_ConfigurableChildPrice_Helper_Data::ATTRIBUTE_CODE)
+                ) {
                     $ids[] = (int) $product->getId();
                 }
             }
