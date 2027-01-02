@@ -33,7 +33,14 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
             if (!is_array($config)) {
                 return $json;
             }
-            return Mage::helper('core')->jsonEncode($this->zeroAttributeOptionPrices($config));
+            $config = $this->zeroAttributeOptionPrices($config);
+            $priceModel = $helper->getConfigurablePriceModel($product);
+            $qtyIncrements = $this->getMapChildQtyIncrements($product, $priceModel);
+            if ($qtyIncrements !== []) {
+                $config['childQtyIncrements'] = $qtyIncrements;
+                $config['labels'] = $this->getPriceBoxLabels();
+            }
+            return Mage::helper('core')->jsonEncode($config);
         }
 
         $config = Mage::helper('core')->jsonDecode($json);
@@ -128,6 +135,28 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         }
 
         return Mage::helper('core')->jsonEncode($this->zeroAttributeOptionPrices($config));
+    }
+
+    /**
+     * Quantity increment metadata per child for MAP requests. It carries no prices or price HTML.
+     *
+     * @return array<int, float>
+     */
+    protected function getMapChildQtyIncrements(
+        Mage_Catalog_Model_Product $parent,
+        MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price $priceModel,
+    ): array {
+        $increments = [];
+        foreach ($this->getAllowProducts() as $child) {
+            if (!$child instanceof Mage_Catalog_Model_Product || !$priceModel->isChildAvailable($child)) {
+                continue;
+            }
+            $childIncrements = $this->getChildQtyIncrements($child);
+            if ($childIncrements !== null) {
+                $increments[(string) (int) $child->getId()] = $childIncrements;
+            }
+        }
+        return $increments;
     }
 
     /**

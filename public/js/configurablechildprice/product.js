@@ -574,7 +574,18 @@
         proto.reloadPrice = function () {
             const config = this.config || {};
             if (config.disablePriceReload || !config.childPrices) {
-                return originalReloadPrice ? originalReloadPrice.apply(this, arguments) : 0;
+                const result = originalReloadPrice ? originalReloadPrice.apply(this, arguments) : 0;
+                if (!config.disablePriceReload && config.childQtyIncrements) {
+                    const childId = findSelectedChildId(this);
+                    const increment = childId !== null ? config.childQtyIncrements[childId] : null;
+                    const hasIncrement = increment !== undefined && increment !== null && increment !== '';
+                    updateQtyIncrements({
+                        id: childId,
+                        entry: hasIncrement ? { qtyIncrements: increment } : null,
+                        isFrom: childId === null,
+                    }, config);
+                }
+                return result;
             }
             if (typeof optionsPrice === 'undefined' || !optionsPrice) {
                 return 0;

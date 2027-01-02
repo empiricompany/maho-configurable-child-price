@@ -49,6 +49,7 @@ final class StorefrontBlockIntegrationTest extends ConfigurableChildPriceTestCas
         }
         try {
             $fixture = $this->createFixture([
+                'child_a_qty_increments' => 2,
                 'child_a_data' => ['tier_price' => [[
                     'website_id' => 0,
                     'cust_group' => CustomerGroup::CUST_GROUP_ALL,
@@ -79,6 +80,10 @@ final class StorefrontBlockIntegrationTest extends ConfigurableChildPriceTestCas
             self::assertIsArray($config);
             self::assertArrayNotHasKey('childPrices', $config);
             self::assertArrayNotHasKey('fromPrice', $config);
+            self::assertSame(
+                [(string) $fixture['child_a_id'] => 2.0],
+                array_map('floatval', $config['childQtyIncrements']),
+            );
             foreach ($config['attributes'] as $attributeConfig) {
                 foreach ($attributeConfig['options'] as $optionConfig) {
                     self::assertEqualsWithDelta(0.0, (float) $optionConfig['price'], 0.0001);

@@ -792,6 +792,54 @@ test('reloadPrice resolves a two-attribute selection and falls back to From for 
     assert.equal(harness.optionsPrice.productOldPrice, 60);
 });
 
+test('reloadPrice synchronizes child quantity increments in MAP mode without child prices', () => {
+    const attrs = {};
+    const qtyInput = {
+        value: '1',
+        getAttribute(name) {
+            return Object.hasOwn(attrs, name) ? attrs[name] : null;
+        },
+        setAttribute(name, value) {
+            attrs[name] = String(value);
+        },
+        removeAttribute(name) {
+            delete attrs[name];
+        },
+    };
+    const container = { inserted: [], insertBefore(element, anchor) { this.inserted.push({ element, anchor }); } };
+    const anchor = { parentElement: container };
+    const harness = createProductHarness({
+        qtyInputs: [qtyInput],
+        noticeAnchor: anchor,
+    });
+    const options = {
+        childPrices: null,
+        childQtyIncrements: { 202: '2' },
+        labels: { qtyIncrements: 'Increments of %s.' },
+    };
+
+    const selected = productInstance('20', options);
+    const result = harness.sandbox.Product.Config.prototype.reloadPrice.call(selected);
+
+    assert.equal(result, 123);
+    assert.equal(harness.originalCalls.length, 1);
+    assert.equal(qtyInput.value, '2');
+    assert.equal(attrs.step, '2');
+    assert.equal(attrs.min, '2');
+    assert.equal(attrs['data-qty-increments'], '2');
+    assert.equal(container.inserted[0].element.hidden, false);
+    assert.equal(container.inserted[0].element.textContent, 'Increments of 2.');
+
+    const other = productInstance('10', options);
+    harness.sandbox.Product.Config.prototype.reloadPrice.call(other);
+    assert.equal(harness.originalCalls.length, 2);
+    assert.equal(qtyInput.value, '1');
+    assert.equal('step' in attrs, false);
+    assert.equal('min' in attrs, false);
+    assert.equal('data-qty-increments' in attrs, false);
+    assert.equal(container.inserted[0].element.hidden, true);
+});
+
 test('reloadPrice delegates to the original implementation without child prices', () => {
     const harness = createProductHarness();
     const instance = productInstance('', { childPrices: null });
