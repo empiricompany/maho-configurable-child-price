@@ -330,6 +330,73 @@ test('reloadPrice updates percent price notices for file options around a free c
     assert.equal(dt.querySelector('.price-notice'), null);
 });
 
+test('reloadPrice keeps a dash inside a select option title when there is no price suffix', () => {
+    const optionAttributes = {};
+    const option = {
+        value: '501',
+        textContent: 'Confezione - Regalo ',
+        dataset: {},
+        setAttribute(name, value) {
+            optionAttributes[name] = String(value);
+        },
+        getAttribute(name) {
+            return Object.hasOwn(optionAttributes, name) ? optionAttributes[name] : null;
+        },
+    };
+    const select = {
+        type: 'select-one',
+        optionId: 10,
+        name: 'options[10]',
+        options: [option],
+        value: '501',
+        attributes: {},
+        hasAttribute(name) {
+            return Object.hasOwn(this.attributes, name);
+        },
+        setAttribute(name, value) {
+            this.attributes[name] = String(value);
+        },
+        getAttribute(name) {
+            return Object.hasOwn(this.attributes, name) ? this.attributes[name] : null;
+        },
+        closest() {
+            return null;
+        },
+    };
+    const harness = createProductHarness({
+        optionInputs: [select],
+        opConfig: {
+            config: {
+                10: {
+                    501: { type: 'percent', priceValue: 10, price: 0, excludeTax: 0, includeTax: 0 },
+                },
+            },
+            reloadPrice() {},
+        },
+    });
+    const instance = productInstance('20', {
+        childPrices: {
+            201: { price: '0.0000', oldPrice: '0.0000' },
+            202: { price: '100.0000', oldPrice: '100.0000' },
+        },
+        fromPrice: { price: '0.0000', oldPrice: '0.0000' },
+        labels: { inclTax: 'Incl. Tax' },
+        taxConfig: {
+            includeTax: false,
+            showIncludeTax: true,
+            showBothPrices: false,
+            currentTax: 0,
+            defaultTax: 0,
+        },
+    });
+
+    const price = harness.sandbox.Product.Config.prototype.reloadPrice.call(instance);
+
+    assert.equal(price, 100);
+    assert.equal(option.dataset.configurableChildPriceTitle, 'Confezione - Regalo');
+    assert.equal(option.textContent, 'Confezione - Regalo +10.00');
+});
+
 test('reloadPrice creates and removes percent price notices for checkbox and radio around a free child', () => {
     const checkbox = createFakeOptionInput({
         type: 'checkbox',

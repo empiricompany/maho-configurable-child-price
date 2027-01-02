@@ -450,7 +450,7 @@
                     option.setAttribute('price', String(entry.price));
                     if (!option.dataset.configurableChildPriceTitle) {
                         const text = option.textContent || '';
-                        const match = text.match(/^(.*)\s[+-][^()]*(?:\([^)]*\))?$/);
+                        const match = text.match(/^(.*)\s[+-]\s*(?:[\p{Sc}]\s*)?\d[\d.,]*(?:\s*(?:[\p{Sc}]|[A-Z]{3}))?(?:\s*\([^)]*\))?$/u);
                         option.dataset.configurableChildPriceTitle = (match ? match[1] : text).trim();
                     }
                     option.textContent = (parseFloat(entry.price) || 0) === 0
