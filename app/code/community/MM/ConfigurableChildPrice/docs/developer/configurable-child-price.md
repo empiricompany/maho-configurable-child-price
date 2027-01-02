@@ -124,7 +124,12 @@ SPDX-License-Identifier: OSL-3.0
     option `products` filtering. Price box HTML is rendered from `catalog/product/price.phtml` for the
     selected child with the parent id, store, customer group and tax class, so theme markup, WEEE/FPT
     and minimal price links stay in the template.
-  - When `Mage_Catalog_Helper_Data::canApplyMsrp()` is true for the parent, the configurable block returns the core JSON untouched and the product-view config observer adds no child options; the JS delegates to the original `Product.Config.reloadPrice()` and leaves the core MAP price box and popup behavior intact, without injecting child price or tier HTML.
+  - When `Mage_Catalog_Helper_Data::canApplyMsrp()` is true for the parent, the configurable block
+    returns the core JSON with option price deltas zeroed and, only when children have quantity
+    increments, adds `childQtyIncrements` without prices, tier prices or price HTML; the product-view
+    config observer adds no child options. The JS delegates prices and the MAP box to the original
+    `Product.Config.reloadPrice()` and only synchronizes quantity increments from that metadata, without
+    injecting child price or tier HTML.
   - `Block/Catalog/Product/Price`: renders the core price box with the cheapest available child price.
     In listing collections it uses the `price` and `final_price` already provided by the price index and
     falls back to the live cheapest available child only when those index values are absent; it clears
