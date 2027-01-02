@@ -61,7 +61,12 @@ SPDX-License-Identifier: OSL-3.0
   products carrying `Mage_Sales_Model_Quote_Item_Option` custom options; `getFinalPrice()` skips the
   eligibility check only in that context, so an existing cart line keeps pricing its selected child if
   the child is later disabled, unassigned or gains required options; storefront and wishlist paths
-  remain strict. `getChildren()` and `getChildPrices()` accept an available-only flag; `getFromPrice()`
+  remain strict. When a quote item has selected variant options but the child no longer resolves as a
+  child of the parent, `getFinalPrice()` does not call `getFromPrice()`: the stored `simple_product`
+  id is binding, so a new child with the same attributes is not used; the selected child product from
+  the quote options is priced when it still exists, and the core quote validation marks the
+  configuration unavailable, so the line cannot switch to another child price. `getChildren()` and
+  `getChildPrices()` accept an available-only flag; `getFromPrice()`
   uses in-stock children first (falling back to all enabled children only when none is in stock) so
   out-of-stock options do not set the displayed starting price.
 - `cataloginventory/stock_item` rewrite (`MM_ConfigurableChildPrice_Model_CatalogInventory_Stock_Item`):

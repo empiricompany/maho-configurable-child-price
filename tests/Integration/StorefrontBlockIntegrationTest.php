@@ -61,12 +61,30 @@ final class StorefrontBlockIntegrationTest extends ConfigurableChildPriceTestCas
             $catalogHelper = Mage::helper('catalog');
             self::assertTrue($catalogHelper->canApplyMsrp($parent));
 
+            $superAttributeId = $this->adapter()->fetchOne($this->adapter()->select()
+                ->from($this->table('catalog/product_super_attribute'), 'product_super_attribute_id')
+                ->where('product_id = ?', (int) $fixture['parent_id'])
+                ->where('attribute_id = ?', (int) $fixture['attribute_id']));
+            self::assertNotEmpty($superAttributeId);
+            $this->adapter()->insert($this->table('catalog/product_super_attribute_pricing'), [
+                'product_super_attribute_id' => (int) $superAttributeId,
+                'value_index' => (int) $fixture['value_b'],
+                'is_percent' => 0,
+                'pricing_value' => 10.0,
+            ]);
+
             $block = Mage::app()->getLayout()->createBlock('catalog/product_view_type_configurable');
             $block->setProduct($parent);
             $config = Mage::helper('core')->jsonDecode($block->getJsonConfig());
             self::assertIsArray($config);
             self::assertArrayNotHasKey('childPrices', $config);
             self::assertArrayNotHasKey('fromPrice', $config);
+            foreach ($config['attributes'] as $attributeConfig) {
+                foreach ($attributeConfig['options'] as $optionConfig) {
+                    self::assertEqualsWithDelta(0.0, (float) $optionConfig['price'], 0.0001);
+                    self::assertEqualsWithDelta(0.0, (float) $optionConfig['oldPrice'], 0.0001);
+                }
+            }
 
             $response = new \Maho\DataObject();
             (new \MM_ConfigurableChildPrice_Model_Observer())->addConfigurableChildPriceOptions(

@@ -51,11 +51,21 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             return $product->getCalculatedFinalPrice();
         }
 
-        $child = $this->getSelectedChild($product, !$this->isQuoteItemProduct($product));
+        $isQuoteItem = $this->isQuoteItemProduct($product);
+        $selectedQuoteVariant = $isQuoteItem && $this->hasSelectedQuoteVariant($product);
+        $child = $this->getSelectedChild($product, !$isQuoteItem);
+        if ($child === null && $selectedQuoteVariant) {
+            $child = $this->getQuoteSelectedChildFallback($product);
+        }
         if ($child !== null) {
             $raw = $this->calculateRawChildFinalPrice($product, $child, $qty);
             $rulePrice = $this->applyParentCatalogRule($product, (float) ($child->getPrice() ?? 0.0))['price'];
             $base = min($raw, $rulePrice);
+        } elseif ($selectedQuoteVariant) {
+            $base = $this->applyParentCatalogRule(
+                $product,
+                max(0.0, (float) ($product->getPrice() ?? 0.0)),
+            )['price'];
         } else {
             $from = $this->getFromPrice($product, $qty);
             $base = $from !== null
@@ -127,6 +137,8 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
                         }
                         return $child;
                     }
+                    // A stored simple_product id is binding; attributes may now resolve a different child.
+                    return null;
                 }
             }
         }
@@ -244,6 +256,100 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
     {
         return $product->getCustomOption('simple_product') instanceof Mage_Sales_Model_Quote_Item_Option
             || $product->getCustomOption('attributes') instanceof Mage_Sales_Model_Quote_Item_Option;
+    }
+
+    /**
+     * Whether a quote item carries an explicit variant selection. A quote item with selection data that is no
+     * longer valid must not fall back to the cheapest child price.
+     */
+    public function hasSelectedQuoteVariant(Mage_Catalog_Model_Product $product): bool
+    {
+        $simpleOption = $product->getCustomOption('simple_product');
+        if ($simpleOption instanceof Mage_Sales_Model_Quote_Item_Option
+            && trim((string) $simpleOption->getValue()) !== ''
+        ) {
+            return true;
+        }
+        $attributesOption = $product->getCustomOption('attributes');
+        if ($attributesOption instanceof Mage_Sales_Model_Quote_Item_Option) {
+            $value = $attributesOption->getValue();
+            if ($value !== null && $value !== '') {
+                $attributes = Mage::helper('core/string')->unserialize((string) $value);
+                if (is_array($attributes) && $attributes !== []) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Price a quote selection whose child is no longer associated with the parent using the selected
+     * child that still exists, so the cart does not switch to another child's price.
+     */
+    public function getQuoteSelectedChildFallback(Mage_Catalog_Model_Product $parent): ?Mage_Catalog_Model_Product
+    {
+        $simpleOption = $parent->getCustomOption('simple_product');
+        if ($simpleOption instanceof Mage_Sales_Model_Quote_Item_Option) {
+            $optionProduct = $simpleOption->getProduct();
+            if ($optionProduct instanceof Mage_Catalog_Model_Product && $optionProduct->getId()) {
+                $child = $this->prepareQuoteFallbackChild($parent, $optionProduct);
+                if ($child !== null) {
+                    return $child;
+                }
+            }
+            $childId = (int) $simpleOption->getValue();
+            if ($childId > 0) {
+                $child = Mage::getModel('catalog/product')
+                    ->setStoreId($parent->getStoreId())
+                    ->load($childId);
+                if ($child instanceof Mage_Catalog_Model_Product && $child->getId()) {
+                    $child = $this->prepareQuoteFallbackChild($parent, $child);
+                    if ($child !== null) {
+                        return $child;
+                    }
+                }
+            }
+        }
+
+        $attributesOption = $parent->getCustomOption('attributes');
+        if ($attributesOption instanceof Mage_Sales_Model_Quote_Item_Option) {
+            $optionProduct = $attributesOption->getProduct();
+            if ($optionProduct instanceof Mage_Catalog_Model_Product && $optionProduct->getId()) {
+                $child = $this->prepareQuoteFallbackChild($parent, $optionProduct);
+                if ($child !== null) {
+                    return $child;
+                }
+            }
+            $childId = (int) $attributesOption->getProductId();
+            if ($childId > 0) {
+                $child = Mage::getModel('catalog/product')
+                    ->setStoreId($parent->getStoreId())
+                    ->load($childId);
+                if ($child instanceof Mage_Catalog_Model_Product && $child->getId()) {
+                    return $this->prepareQuoteFallbackChild($parent, $child);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function prepareQuoteFallbackChild(
+        Mage_Catalog_Model_Product $parent,
+        Mage_Catalog_Model_Product $child,
+    ): ?Mage_Catalog_Model_Product {
+        if ((int) $child->getId() <= 0 || (int) $child->getId() === (int) $parent->getId()) {
+            return null;
+        }
+        $allowedTypesNode = Mage::app()->getConfig()?->getNode(
+            Mage_Catalog_Helper_Product_Configuration::XML_PATH_CONFIGURABLE_ALLOWED_TYPES,
+        );
+        $allowedTypes = $allowedTypesNode ? array_keys((array) $allowedTypesNode->asArray()) : [];
+        if (!in_array($child->getTypeId(), $allowedTypes, true)) {
+            return null;
+        }
+        return $this->prepareChild($parent, $child);
     }
 
     /**

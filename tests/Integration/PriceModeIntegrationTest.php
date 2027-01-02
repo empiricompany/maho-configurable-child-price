@@ -192,6 +192,83 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertEqualsWithDelta(20.0, $priceModel->getFinalPrice(1.0, $quoteParent), 0.0001);
     }
 
+    public function testDisassociatedQuoteChildKeepsItsOwnPrice(): void
+    {
+        $fixture = $this->createFixture();
+        $parentId = (int) $fixture['parent_id'];
+        $childAId = (int) $fixture['child_a_id'];
+        $childBId = (int) $fixture['child_b_id'];
+
+        $childA = Mage::getModel('catalog/product')->setStoreId(0)->load($childAId);
+        $childA->setPrice(100.0)->save();
+        $childB = Mage::getModel('catalog/product')->setStoreId(0)->load($childBId);
+        $childB->setPrice(40.0)->save();
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($parentId);
+        $parent->setCustomerGroupId(CustomerGroup::NOT_LOGGED_IN_ID);
+        $quote = Mage::getModel('sales/quote')->setStoreId(1);
+        $item = $quote->addProduct($parent, new DataObject([
+            'qty' => 1,
+            'super_attribute' => [$fixture['attribute_id'] => $fixture['value_a']],
+        ]));
+        self::assertInstanceOf(\Mage_Sales_Model_Quote_Item::class, $item);
+        $quote->getShippingAddress()->setCountryId('US');
+        $quote->collectTotals();
+        $visible = $quote->getAllVisibleItems();
+        self::assertNotEmpty($visible);
+        $quoteItem = reset($visible);
+        self::assertInstanceOf(\Mage_Sales_Model_Quote_Item::class, $quoteItem);
+        self::assertEqualsWithDelta(100.0, (float) $quoteItem->getPrice(), 0.0001);
+        $quote->save();
+        $quoteId = (int) $quote->getId();
+        self::assertGreaterThan(0, $quoteId);
+
+        $attribute = Mage::getModel('eav/entity_attribute')->load((int) $fixture['attribute_id']);
+        $replacement = Mage::getModel('catalog/product')
+            ->setStoreId(0)
+            ->setTypeId(ProductType::TYPE_SIMPLE)
+            ->setAttributeSetId((int) $childA->getAttributeSetId())
+            ->setSku('ccp-replacement-' . uniqid())
+            ->setName('CCP replacement')
+            ->setPrice(40.0)
+            ->setWeight(1)
+            ->setStatus(Status::STATUS_ENABLED)
+            ->setVisibility(Visibility::VISIBILITY_BOTH)
+            ->setTaxClassId(0)
+            ->setWebsiteIds([1])
+            ->setData((string) $attribute->getAttributeCode(), $fixture['value_a'])
+            ->setStockData([
+                'use_config_manage_stock' => 0,
+                'manage_stock' => 1,
+                'is_in_stock' => 1,
+                'qty' => 100,
+            ])
+            ->save();
+        $replacementId = (int) $replacement->getId();
+        $this->productIds[] = $replacementId;
+        $this->adapter()->delete(
+            $this->table('catalog/product_super_link'),
+            ['parent_id = ?' => $parentId, 'product_id = ?' => $childAId],
+        );
+        $this->adapter()->insert($this->table('catalog/product_super_link'), [
+            'parent_id' => $parentId,
+            'product_id' => $replacementId,
+        ]);
+
+        $reloaded = Mage::getModel('sales/quote')->setStoreId(1)->load($quoteId);
+        $reloaded->getShippingAddress()->setCountryId('US');
+        $reloaded->collectTotals();
+        $visible = $reloaded->getAllVisibleItems();
+        self::assertNotEmpty($visible);
+        $reloadedItem = reset($visible);
+        self::assertInstanceOf(\Mage_Sales_Model_Quote_Item::class, $reloadedItem);
+        self::assertEqualsWithDelta(100.0, (float) $reloadedItem->getPrice(), 0.0001);
+        self::assertNotEqualsWithDelta(40.0, (float) $reloadedItem->getPrice(), 0.0001);
+        self::assertTrue((bool) $reloadedItem->getHasError());
+        self::assertTrue((bool) $reloaded->getHasError());
+        self::assertStringContainsString('not available', (string) $reloadedItem->getMessage());
+    }
+
     public function testStorefrontRejectsSelectedChildNotAssignedToParentWebsite(): void
     {
         $fixture = $this->createFixture();

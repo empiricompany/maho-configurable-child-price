@@ -29,7 +29,11 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
         /** @var Mage_Catalog_Helper_Data $catalogHelper */
         $catalogHelper = Mage::helper('catalog');
         if ($catalogHelper->canApplyMsrp($product)) {
-            return $json;
+            $config = Mage::helper('core')->jsonDecode($json);
+            if (!is_array($config)) {
+                return $json;
+            }
+            return Mage::helper('core')->jsonEncode($this->zeroAttributeOptionPrices($config));
         }
 
         $config = Mage::helper('core')->jsonDecode($json);
@@ -123,24 +127,33 @@ class MM_ConfigurableChildPrice_Block_Product_View_Type_Configurable extends Mag
             }
         }
 
-        if (isset($config['attributes']) && is_array($config['attributes'])) {
-            foreach ($config['attributes'] as &$attribute) {
-                if (!is_array($attribute) || !isset($attribute['options']) || !is_array($attribute['options'])) {
+        return Mage::helper('core')->jsonEncode($this->zeroAttributeOptionPrices($config));
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     * @return array<string, mixed>
+     */
+    protected function zeroAttributeOptionPrices(array $config): array
+    {
+        if (!isset($config['attributes']) || !is_array($config['attributes'])) {
+            return $config;
+        }
+        foreach ($config['attributes'] as &$attribute) {
+            if (!is_array($attribute) || !isset($attribute['options']) || !is_array($attribute['options'])) {
+                continue;
+            }
+            foreach ($attribute['options'] as &$option) {
+                if (!is_array($option)) {
                     continue;
                 }
-                foreach ($attribute['options'] as &$option) {
-                    if (!is_array($option)) {
-                        continue;
-                    }
-                    $option['price'] = 0;
-                    $option['oldPrice'] = 0;
-                }
-                unset($option);
+                $option['price'] = 0;
+                $option['oldPrice'] = 0;
             }
-            unset($attribute);
+            unset($option);
         }
-
-        return Mage::helper('core')->jsonEncode($config);
+        unset($attribute);
+        return $config;
     }
 
     /**
