@@ -47,7 +47,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends Mage_Core_Mo
             ->where('rp.from_time = 0 OR rp.from_time <= ?', $timestamp)
             ->where('rp.to_time = 0 OR rp.to_time >= ?', $timestamp)
             ->where('r.is_active = ?', 1)
-            ->order(['rp.sort_order ASC', 'rp.rule_product_id ASC']);
+            ->order(['rp.sort_order ASC', 'rp.rule_id ASC']);
 
         $steps = [];
         foreach ($adapter->fetchAll($select) as $row) {
@@ -77,7 +77,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends Mage_Core_Mo
                     'product_id',
                     'website_id',
                     'customer_group_id',
-                    'rule_product_id',
+                    'rule_id',
                     'action_operator',
                     'action_amount',
                     'action_stop',
@@ -103,7 +103,7 @@ class MM_ConfigurableChildPrice_Model_Resource_Catalog_Rule extends Mage_Core_Mo
             ->where('r.is_active = ?', 1)
             ->where('r.from_date IS NULL OR r.from_date <= wd.website_date')
             ->where('r.to_date IS NULL OR r.to_date >= wd.website_date')
-            ->order(['rp.product_id', 'rp.website_id', 'rp.customer_group_id', 'rp.sort_order', 'rp.rule_product_id']);
+            ->order(['rp.product_id', 'rp.website_id', 'rp.customer_group_id', 'rp.sort_order', 'rp.rule_id']);
 
         $stepsByScope = [];
         foreach ($adapter->fetchAll($select) as $row) {

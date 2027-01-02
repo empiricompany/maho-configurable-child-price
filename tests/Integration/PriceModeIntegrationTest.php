@@ -544,6 +544,56 @@ final class PriceModeIntegrationTest extends MahoTestCase
         self::assertSame([], $dto->tierPrices);
     }
 
+    public function testDisplayedChildPricesUseUnitQuantityTierAcrossSurfaces(): void
+    {
+        $fixture = $this->createFixture();
+        $childA = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['child_a_id']);
+        $childA->setPrice(100.0)->setData('tier_price', [[
+            'website_id' => 0,
+            'cust_group' => \Mage_Customer_Model_Group::CUST_GROUP_ALL,
+            'price_qty' => 1,
+            'price' => 70.0,
+        ]])->save();
+        $childB = Mage::getModel('catalog/product')->setStoreId(0)->load($fixture['child_b_id']);
+        $childB->setPrice(80.0)->save();
+
+        $parent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        $parent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        $priceModel = Mage::helper('configurablechildprice')->getConfigurablePriceModel($parent);
+        $childPrices = $priceModel->getChildPrices($parent);
+        self::assertEqualsWithDelta(70.0, (float) $childPrices[$fixture['child_a_id']]['final'], 0.0001);
+        self::assertSame(
+            (int) $fixture['child_a_id'],
+            (int) $priceModel->getFromPriceChild($parent)?->getId(),
+        );
+        self::assertEqualsWithDelta(70.0, (float) $priceModel->getFromPrice($parent)['final'], 0.0001);
+        self::assertEqualsWithDelta(70.0, (float) $priceModel->getVariantPriceMap($parent)[$fixture['child_a_id']]['final'], 0.0001);
+        self::assertEqualsWithDelta(70.0, (float) $parent->getFinalPrice(), 0.0001);
+
+        $block = Mage::app()->getLayout()->createBlock('catalog/product_view_type_configurable');
+        $block->setProduct($parent);
+        $config = Mage::helper('core')->jsonDecode($block->getJsonConfig());
+        self::assertIsArray($config);
+        self::assertEqualsWithDelta(70.0, (float) $config['childPrices'][$fixture['child_a_id']]['price'], 0.0001);
+        self::assertEqualsWithDelta(70.0, (float) $config['fromPrice']['price'], 0.0001);
+
+        $quoteParent = Mage::getModel('catalog/product')->setStoreId(1)->load($fixture['parent_id']);
+        $quoteParent->setCustomerGroupId(\Mage_Customer_Model_Group::NOT_LOGGED_IN_ID);
+        $quote = Mage::getModel('sales/quote')->setStoreId(1);
+        $item = $quote->addProduct($quoteParent, new DataObject([
+            'qty' => 1,
+            'super_attribute' => [$fixture['attribute_id'] => $fixture['value_a']],
+        ]));
+        self::assertInstanceOf(\Mage_Sales_Model_Quote_Item::class, $item);
+        $quote->getShippingAddress()->setCountryId('US');
+        $quote->collectTotals();
+        $visible = $quote->getAllVisibleItems();
+        self::assertNotEmpty($visible);
+        $quoteItem = reset($visible);
+        self::assertInstanceOf(\Mage_Sales_Model_Quote_Item::class, $quoteItem);
+        self::assertEqualsWithDelta(70.0, (float) $quoteItem->getPrice(), 0.0001);
+    }
+
     public function testApiObserverUsesQuantityOneTierPriceForMainProduct(): void
     {
         $fixture = $this->createFixture();

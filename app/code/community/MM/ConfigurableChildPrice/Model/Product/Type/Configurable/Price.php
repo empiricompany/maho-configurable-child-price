@@ -16,6 +16,8 @@ declare(strict_types=1);
  */
 class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Mage_Catalog_Model_Product_Type_Configurable_Price
 {
+    public const float UNIT_QTY = 1.0;
+
     private const string OPTION_VALIDATION_DATA = '_configurable_child_price_option_validation';
 
     /**
@@ -52,13 +54,17 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
         }
 
         $isQuoteItem = $this->isQuoteItemProduct($product);
+        $effectiveQty = $qty;
+        if ($effectiveQty === null && !$isQuoteItem) {
+            $effectiveQty = self::UNIT_QTY;
+        }
         $selectedQuoteVariant = $isQuoteItem && $this->hasSelectedQuoteVariant($product);
         $child = $this->getSelectedChild($product, !$isQuoteItem);
         if ($child === null && $selectedQuoteVariant) {
             $child = $this->getQuoteSelectedChildFallback($product);
         }
         if ($child !== null) {
-            $raw = $this->calculateRawChildFinalPrice($product, $child, $qty);
+            $raw = $this->calculateRawChildFinalPrice($product, $child, $effectiveQty);
             $rulePrice = $this->applyParentCatalogRule($product, (float) ($child->getPrice() ?? 0.0))['price'];
             $base = min($raw, $rulePrice);
         } elseif ($selectedQuoteVariant) {
@@ -67,14 +73,14 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
                 max(0.0, (float) ($product->getPrice() ?? 0.0)),
             )['price'];
         } else {
-            $from = $this->getFromPrice($product, $qty);
+            $from = $this->getFromPrice($product, $effectiveQty);
             $base = $from !== null
                 ? (float) $from['final']
                 : $this->applyParentCatalogRule($product, 0.0)['price'];
         }
 
         $product->setFinalPrice($base);
-        $finalPrice = $this->_applyOptionsPrice($product, $qty, $base);
+        $finalPrice = $this->_applyOptionsPrice($product, $effectiveQty, $base);
         $finalPrice = max(0, $finalPrice);
         $product->setFinalPrice($finalPrice);
 
@@ -423,7 +429,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
      */
     public function getChildPrices(
         Mage_Catalog_Model_Product $parent,
-        ?float $qty = null,
+        ?float $qty = self::UNIT_QTY,
         bool $availableOnly = false,
     ): array {
         $parentId = (int) $parent->getId();
@@ -456,7 +462,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
     /**
      * @return ChildPrice|null
      */
-    public function getFromPrice(Mage_Catalog_Model_Product $parent, ?float $qty = null): ?array
+    public function getFromPrice(Mage_Catalog_Model_Product $parent, ?float $qty = self::UNIT_QTY): ?array
     {
         $cacheKey = $this->cacheKey($parent, 'from_price', $qty);
         $cached = $this->getCachedFromPrice($parent, $cacheKey);
@@ -480,7 +486,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
 
     public function getFromPriceChild(
         Mage_Catalog_Model_Product $parent,
-        ?float $qty = null,
+        ?float $qty = self::UNIT_QTY,
     ): ?Mage_Catalog_Model_Product {
         $candidates = $this->getFromPriceCandidates($parent, $qty);
         $best = $this->getCheapestPrice($candidates['prices'], $candidates['candidate_ids']);
@@ -683,7 +689,7 @@ class MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price extends Ma
             return $cached;
         }
 
-        $prices = $this->getChildPrices($parent);
+        $prices = $this->getChildPrices($parent, self::UNIT_QTY);
         if ($prices === []) {
             $this->setCachedVariantPrices($parent, $cacheKey, []);
             return [];

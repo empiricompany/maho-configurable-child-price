@@ -243,12 +243,57 @@ final class PriceIndexerIntegrationTest extends ConfigurableChildPriceTestCase
     /**
      * @param list<int> $customerGroupIds
      */
+    public function testEqualPriorityCatalogRulesFollowRuleIdOrderAfterRelationRebuild(): void
+    {
+        $fixture = $this->createFixture([
+            'child_a_price' => 100.0,
+            'child_b_price' => 200.0,
+        ]);
+        $parentId = (int) $fixture['parent_id'];
+        $ruleFixed = $this->createDatedParentCatalogRule(
+            $parentId,
+            '2020-01-01',
+            '2099-12-31',
+            10.0,
+            [CustomerGroup::NOT_LOGGED_IN_ID],
+            'by_fixed',
+        );
+        $rulePercent = $this->createDatedParentCatalogRule(
+            $parentId,
+            '2020-01-01',
+            '2099-12-31',
+            20.0,
+            [CustomerGroup::NOT_LOGGED_IN_ID],
+            'by_percent',
+        );
+
+        $rule = Mage::getModel('catalogrule/rule')->load($ruleFixed);
+        Mage::getResourceSingleton('catalogrule/rule')->updateRuleProductData($rule);
+        \Mage_CatalogRule_Model_Rule::clearProductPriceRuleCache();
+
+        $rows = $this->adapter()->fetchAll($this->adapter()->select()
+            ->from($this->table('catalogrule/rule_product'), ['rule_id' => 'rule_id', 'rule_product_id' => 'rule_product_id'])
+            ->where('rule_id IN (?)', [$ruleFixed, $rulePercent])
+            ->where('product_id = ?', $parentId));
+        $idsByRule = [];
+        foreach ($rows as $row) {
+            $idsByRule[(int) $row['rule_id']] = (int) $row['rule_product_id'];
+        }
+        self::assertGreaterThan($idsByRule[$rulePercent] ?? 0, $idsByRule[$ruleFixed] ?? 0);
+
+        Mage::getResourceSingleton('catalog/product_indexer_price')->reindexProductIds([$parentId]);
+        $row = $this->priceIndexRow($parentId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
+        self::assertEqualsWithDelta(72.0, (float) $row['final_price'], 0.0001);
+        self::assertEqualsWithDelta(152.0, (float) $row['max_price'], 0.0001);
+    }
+
     private function createDatedParentCatalogRule(
         int $parentId,
         string $fromDate,
         string $toDate,
         float $amount,
         array $customerGroupIds = [CustomerGroup::NOT_LOGGED_IN_ID],
+        string $operator = 'by_percent',
     ): int {
         $parent = $this->loadProduct($parentId, 0);
         $rule = Mage::getModel('catalogrule/rule')
@@ -258,7 +303,7 @@ final class PriceIndexerIntegrationTest extends ConfigurableChildPriceTestCase
             ->setToDate($toDate)
             ->setWebsiteIds([1])
             ->setCustomerGroupIds($customerGroupIds)
-            ->setSimpleAction('by_percent')
+            ->setSimpleAction($operator)
             ->setDiscountAmount($amount)
             ->setSortOrder(0)
             ->setStopRulesProcessing(false);

@@ -28,10 +28,12 @@ SPDX-License-Identifier: OSL-3.0
   products whose mode attribute is not already loaded in the collection.
 - Price model rewrite `catalog/product_type_configurable_price` (`MM_ConfigurableChildPrice_Model_Product_Type_Configurable_Price`):
   `isChildPriceMode()`, `getSelectedChild()`, `getChildById()`, `getChildren()`, `isChildAvailable()`,
-  `getChildPrices()`, `getFromPrice()`, `getCheapestPrice()`, `getVariantPriceMap()`, `prepareChild()`,
+  `UNIT_QTY` (`1.0`), `getChildPrices()`, `getFromPrice()`, `getCheapestPrice()`, `getVariantPriceMap()`, `prepareChild()`,
   `getFinalPrice()`, `getChildFinalPrice()`, `getEffectiveChildFinalPrice()`,
   `applyParentCatalogRule()`, and `isQuoteItemProduct()`.
-  `getCheapestPrice()` is the shared comparison used by `getFromPrice()` and the swatch helper: lower
+  Display, from-price and variant price maps default to quantity `1` (`UNIT_QTY`) so quantity-1 tier
+  prices match API and cart; quantity-sensitive callers pass an explicit quantity. `getCheapestPrice()`
+  is the shared comparison used by `getFromPrice()` and the swatch helper: lower
   final price, then lower regular price, then lower child ID. `getVariantPriceMap()` entries also carry
   `available`, and the swatch helper prefers in-stock variants of each value, falling back to all
   variants of that value only when none is in stock.
@@ -129,7 +131,9 @@ SPDX-License-Identifier: OSL-3.0
     increments, adds `childQtyIncrements` without prices, tier prices or price HTML; the product-view
     config observer adds no child options. The JS delegates prices and the MAP box to the original
     `Product.Config.reloadPrice()` and only synchronizes quantity increments from that metadata, without
-    injecting child price or tier HTML.
+    injecting child price or tier HTML. MAP on-gesture is therefore only partially supported: the core
+    popup keeps the initial core-rendered price and is not updated to the selected variant price;
+    the other MAP modes are unaffected.
   - `Block/Catalog/Product/Price`: renders the core price box with the cheapest available child price.
     In listing collections it uses the `price` and `final_price` already provided by the price index and
     falls back to the live cheapest available child only when those index values are absent; it clears
