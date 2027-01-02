@@ -236,11 +236,26 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
             throw new \RuntimeException('The parent catalog rule resource is not available.');
         }
         $rulesByScope = $ruleResource->getRuleStepsByScope($coaTable, $this->_getWebsiteDateTable());
+        if ($rulesByScope === []) {
+            return $this;
+        }
 
-        foreach ($rulesByScope as $scopeKey => $rules) {
+        $parentIds = [];
+        $websiteIds = [];
+        $customerGroupIds = [];
+        foreach (array_keys($rulesByScope) as $scopeKey) {
             [$parentId, $websiteId, $customerGroupId] = array_map(intval(...), explode('|', (string) $scopeKey));
-            $children = $write->fetchAll($write->select()
+            $parentIds[$parentId] = $parentId;
+            $websiteIds[$websiteId] = $websiteId;
+            $customerGroupIds[$customerGroupId] = $customerGroupId;
+        }
+        $pending = [];
+        foreach (array_chunk(array_values($parentIds), 250) as $parentChunk) {
+            $select = $write->select()
                 ->from(['coa' => $coaTable], [
+                    'parent_id' => 'coa.parent_id',
+                    'website_id' => 'coa.website_id',
+                    'customer_group_id' => 'coa.customer_group_id',
                     'child_id' => 'coa.child_id',
                     'final_price' => 'coa.price',
                     'base_price' => 'ci.price',
@@ -251,35 +266,41 @@ class MM_ConfigurableChildPrice_Model_Resource_Product_Indexer_Price_Configurabl
                         . ' AND ci.website_id = coa.website_id',
                     [],
                 )
-                ->where('coa.parent_id = ?', $parentId)
-                ->where('coa.website_id = ?', $websiteId)
-                ->where('coa.customer_group_id = ?', $customerGroupId));
-            $updates = [];
-            foreach ($children as $childRow) {
-                $rulePrice = $ruleResolver->applyRules($rules, (float) $childRow['base_price'])['price'];
-                $rawFinal = (float) $childRow['final_price'];
+                ->where('coa.parent_id IN (?)', $parentChunk)
+                ->where('coa.website_id IN (?)', array_values($websiteIds))
+                ->where('coa.customer_group_id IN (?)', array_values($customerGroupIds));
+            foreach ($write->fetchAll($select) as $row) {
+                $parentId = (int) $row['parent_id'];
+                $websiteId = (int) $row['website_id'];
+                $customerGroupId = (int) $row['customer_group_id'];
+                $scopeKey = $parentId . '|' . $websiteId . '|' . $customerGroupId;
+                if (!isset($rulesByScope[$scopeKey])) {
+                    continue;
+                }
+                $rulePrice = $ruleResolver->applyRules(
+                    $rulesByScope[$scopeKey],
+                    (float) $row['base_price'],
+                )['price'];
+                $rawFinal = (float) $row['final_price'];
                 $effective = max(0.0, min($rawFinal, $rulePrice));
-                if (abs($effective - $rawFinal) > 0.00005) {
-                    $updates[(int) $childRow['child_id']] = $effective;
+                if (abs($effective - $rawFinal) <= 0.00005) {
+                    continue;
+                }
+                $pending[] = [
+                    'parent_id' => $parentId,
+                    'child_id' => (int) $row['child_id'],
+                    'customer_group_id' => $customerGroupId,
+                    'website_id' => $websiteId,
+                    'price' => number_format($effective, 4, '.', ''),
+                ];
+                if (count($pending) >= 150) {
+                    $write->insertOnDuplicate($coaTable, $pending, ['price']);
+                    $pending = [];
                 }
             }
-            if ($updates === []) {
-                continue;
-            }
-            $cases = [];
-            foreach ($updates as $childId => $effective) {
-                $cases[] = 'WHEN ' . $childId . ' THEN ' . number_format($effective, 4, '.', '');
-            }
-            $write->update(
-                $coaTable,
-                ['price' => new Maho\Db\Expr('CASE child_id ' . implode(' ', $cases) . ' ELSE price END')],
-                [
-                    'parent_id = ?' => $parentId,
-                    'customer_group_id = ?' => $customerGroupId,
-                    'website_id = ?' => $websiteId,
-                    'child_id IN (?)' => array_keys($updates),
-                ],
-            );
+        }
+        if ($pending !== []) {
+            $write->insertOnDuplicate($coaTable, $pending, ['price']);
         }
 
         return $this;

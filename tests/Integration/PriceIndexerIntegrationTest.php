@@ -98,6 +98,31 @@ final class PriceIndexerIntegrationTest extends ConfigurableChildPriceTestCase
         self::assertEqualsWithDelta(7.0, $priceModel->getEffectiveChildFinalPrice($parent, $childA), 0.0001);
     }
 
+    public function testParentCatalogRulesBatchAcrossMultipleParentsAndModes(): void
+    {
+        $fixtureA = $this->createFixture();
+        $fixtureB = $this->createFixture();
+        $parentAId = (int) $fixtureA['parent_id'];
+        $parentBId = (int) $fixtureB['parent_id'];
+        $this->createDatedParentCatalogRule($parentAId, '2020-01-01', '2099-12-31', 10.0);
+        $this->createDatedParentCatalogRule($parentBId, '2020-01-01', '2099-12-31', 20.0);
+        $indexer = Mage::getResourceSingleton('catalog/product_indexer_price');
+
+        foreach (['partial', 'full'] as $mode) {
+            if ($mode === 'partial') {
+                $indexer->reindexProductIds([$parentAId, $parentBId]);
+            } else {
+                $indexer->reindexAll();
+            }
+            $rowA = $this->priceIndexRow($parentAId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
+            self::assertEqualsWithDelta(9.0, (float) $rowA['final_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(18.0, (float) $rowA['max_price'], 0.0001, $mode);
+            $rowB = $this->priceIndexRow($parentBId, 1, CustomerGroup::NOT_LOGGED_IN_ID);
+            self::assertEqualsWithDelta(8.0, (float) $rowB['final_price'], 0.0001, $mode);
+            self::assertEqualsWithDelta(16.0, (float) $rowB['max_price'], 0.0001, $mode);
+        }
+    }
+
     public function testParentWithoutEligibleChildrenOnOneWebsiteIsRemovedFromThatWebsiteIndex(): void
     {
         $fixture = $this->createFixture();
