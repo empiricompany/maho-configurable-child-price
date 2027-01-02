@@ -87,6 +87,10 @@ final class ObserverCacheIntegrationTest extends ConfigurableChildPriceTestCase
         $settings = $related->getValue($indexer);
         self::assertIsArray($settings);
         self::assertContains(Helper::XML_PATH_ENABLED, $settings);
+        self::assertContains(\Mage_Catalog_Helper_Data::XML_PATH_PRICE_SCOPE, $settings);
+        self::assertContains(\Mage_CatalogInventory_Model_Stock_Item::XML_PATH_MANAGE_STOCK, $settings);
+        self::assertContains(\Mage_Directory_Model_Currency::XML_PATH_CURRENCY_BASE, $settings);
+        self::assertSame(array_values(array_unique($settings)), $settings);
     }
 
     private function eventObserver(): Observer
